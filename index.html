@@ -98,6 +98,13 @@
       color: #ffffff;
     }
 
+    .status-msg {
+      text-align: center;
+      padding: 40px 16px;
+      color: var(--text-sec);
+      font-size: 15px;
+    }
+
     .grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
@@ -235,7 +242,7 @@
       background: var(--accent);
       color: #fff;
       text-decoration: none;
-      padding: 10px;
+      padding: 11px;
       border-radius: 8px;
       font-weight: 600;
       font-size: 14px;
@@ -244,7 +251,7 @@
 
     .episodes-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(135px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(125px, 1fr));
       gap: 8px;
     }
 
@@ -283,10 +290,11 @@
 <body>
 
   <div class="header">
-    <input type="text" id="searchInput" class="search-box" placeholder="Поиск сезона, года или серии..." />
+    <input type="text" id="searchInput" class="search-box" placeholder="Поиск сезона или года..." />
     <div class="eras" id="erasContainer"></div>
   </div>
 
+  <div id="statusMsg" class="status-msg">Загрузка каталога...</div>
   <div class="grid" id="seasonsGrid"></div>
 
   <div class="modal-overlay" id="modalOverlay">
@@ -297,13 +305,37 @@
       </div>
       <div class="modal-content">
         <div class="season-desc" id="modalDesc"></div>
-        <a href="#" target="_blank" class="playlist-btn" id="modalPlaylistBtn" style="display:none;">▶ Открыть весь плейлист сезона</a>
+        <a href="#" target="_blank" class="playlist-btn" id="modalPlaylistBtn" style="display:none;">▶ Смотреть весь плейлист сезона</a>
         <div class="episodes-grid" id="episodesGrid"></div>
       </div>
     </div>
   </div>
 
   <script>
+    // =========================================================================
+    // НАСТРОЙКИ (Вставьте сюда вашу ссылку на опубликованный CSV из Google Таблиц)
+    // =========================================================================
+    const GOOGLE_SHEET_CSV_URL = ""; 
+
+    // Необязательно: Сервисный ключ доступа вашего приложения ВК (из Настроек приложения ВК).
+    // Если указать ключ — приложение само загрузит точные названия и ссылки на каждую серию из плейлиста!
+    // Если оставить пустым "" — кнопки серий сгенерируются автоматически по числу серий из описания (например, "60 серий").
+    const VK_SERVICE_TOKEN = ""; 
+    const VK_API_VERSION = "5.199";
+
+    // Демо-данные (показываются, пока не вставлена ссылка GOOGLE_SHEET_CSV_URL)
+    const FALLBACK_DATA = [
+      {
+        era: "Zordon Era",
+        year: "1993",
+        season: "1 сезон: Могучие Рейнджеры",
+        cover: "https://sun9-61.vkuserphoto.ru/c856/u96342809/107272729/m_4f707db3.jpg",
+        desc: "Первый сезон легендарного сериала. 60 серий. Озвучка + Субтитры.",
+        playlist: "https://vkvideo.ru/playlist/-1230960_44971289"
+      }
+    ];
+
+    // Инициализация VK Bridge
     if (window.vkBridge) {
       vkBridge.send('VKWebAppInit');
       vkBridge.subscribe((e) => {
@@ -318,72 +350,121 @@
       });
     }
 
-    const SEASONS_DATA = [
-      {
-        id: "mmpr1",
-        era: "Zordon Era",
-        year: "1993",
-        title: "1 сезон: Могучие Рейнджеры (Mighty Morphin S1)",
-        cover: "https://placehold.co/640x360/2688eb/ffffff?text=Mighty+Morphin+S1",
-        desc: "Первый сезон легендарного сериала. 60 серий. Озвучка + Субтитры.",
-        playlistUrl: "https://vk.com",
-        episodes: [
-          { num: "Серия 01", name: "День мусорщика (Day of the Dumpster)", url: "https://vk.com" },
-          { num: "Серия 02", name: "Дай пять (High Five)", url: "https://vk.com" },
-          { num: "Серия 03", name: "Командная работа (Teamwork)", url: "https://vk.com" }
-        ]
-      },
-      {
-        id: "zeo",
-        era: "Zordon Era",
-        year: "1996",
-        title: "4 сезон: Могучие Рейнджеры Зео (Zeo)",
-        cover: "https://placehold.co/640x360/e64646/ffffff?text=Power+Rangers+Zeo",
-        desc: "Четвёртый сезон. Сила кристаллов Зео против Империи Машин. 50 серий.",
-        playlistUrl: "",
-        episodes: [
-          { num: "Серия 01", name: "Начало Зео, часть 1", url: "https://vk.com" },
-          { num: "Серия 02", name: "Начало Зео, часть 2", url: "https://vk.com" }
-        ]
-      },
-      {
-        id: "lost_galaxy",
-        era: "Post-Zordon",
-        year: "1999",
-        title: "7 сезон: Потерянная Галактика (Lost Galaxy)",
-        cover: "https://placehold.co/640x360/4bb34b/ffffff?text=Lost+Galaxy",
-        desc: "Путешествие на космической колонии Терра Вентура. 45 серий.",
-        playlistUrl: "https://vk.com",
-        episodes: [
-          { num: "Серия 01", name: "В поисках Квазара, часть 1", url: "https://vk.com" }
-        ]
-      },
-      {
-        id: "dino_thunder",
-        era: "Disney Era",
-        year: "2004",
-        title: "12 сезон: Дино Гром (Dino Thunder)",
-        cover: "https://placehold.co/640x360/f59e0b/ffffff?text=Dino+Thunder",
-        desc: "Возвращение Томми Оливера в роли наставника и Чёрного Рейнджера. 38 серий.",
-        playlistUrl: "",
-        episodes: [
-          { num: "Серия 01", name: "День Динозавра, часть 1", url: "https://vk.com" }
-        ]
-      }
-    ];
-
+    let SEASONS_DATA = [];
     let currentEra = "Все";
     let searchQuery = "";
+    const playlistCache = {};
 
     const erasContainer = document.getElementById("erasContainer");
     const seasonsGrid = document.getElementById("seasonsGrid");
     const searchInput = document.getElementById("searchInput");
+    const statusMsg = document.getElementById("statusMsg");
 
-    const eras = ["Все", ...new Set(SEASONS_DATA.map(s => s.era))];
+    // Парсер CSV (поддерживает запятые и точки с запятой, а также кавычки)
+    function parseCSV(text) {
+      const rows = [];
+      let row = [];
+      let cur = "";
+      let inQuotes = false;
+
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        const next = text[i + 1];
+
+        if (inQuotes) {
+          if (ch === '"' && next === '"') {
+            cur += '"';
+            i++;
+          } else if (ch === '"') {
+            inQuotes = false;
+          } else {
+            cur += ch;
+          }
+        } else {
+          if (ch === '"') {
+            inQuotes = true;
+          } else if (ch === ',' || ch === '	') {
+            row.push(cur.trim());
+            cur = "";
+          } else if (ch === '
+' && next === '
+') {
+            row.push(cur.trim());
+            rows.push(row);
+            row = [];
+            cur = "";
+            i++;
+          } else if (ch === '
+' || ch === '
+') {
+            row.push(cur.trim());
+            rows.push(row);
+            row = [];
+            cur = "";
+          } else {
+            cur += ch;
+          }
+        }
+      }
+      if (cur.length > 0 || row.length > 0) {
+        row.push(cur.trim());
+        rows.push(row);
+      }
+      return rows;
+    }
+
+    async function loadCatalog() {
+      if (!GOOGLE_SHEET_CSV_URL) {
+        SEASONS_DATA = FALLBACK_DATA;
+        initUI();
+        return;
+      }
+
+      try {
+        const res = await fetch(GOOGLE_SHEET_CSV_URL);
+        if (!res.ok) throw new Error("Ошибка загрузки таблицы");
+        const csvText = await res.text();
+        const rows = parseCSV(csvText);
+
+        if (rows.length < 2) throw new Error("Таблица пуста");
+
+        const headers = rows[0].map(h => h.toLowerCase());
+        const idx = {
+          era: headers.indexOf("era"),
+          year: headers.indexOf("year"),
+          season: headers.indexOf("season"),
+          cover: headers.indexOf("cover"),
+          desc: headers.indexOf("desc"),
+          playlist: headers.indexOf("playlist")
+        };
+
+        SEASONS_DATA = rows.slice(1)
+          .filter(r => r[idx.season])
+          .map(r => ({
+            era: r[idx.era] || "Другое",
+            year: r[idx.year] || "",
+            season: r[idx.season] || "",
+            cover: r[idx.cover] || "https://placehold.co/640x360/2688eb/ffffff?text=Power+Rangers",
+            desc: r[idx.desc] || "",
+            playlist: r[idx.playlist] || ""
+          }));
+
+        initUI();
+      } catch (err) {
+        statusMsg.textContent = "Не удалось загрузить таблицу: " + err.message;
+      }
+    }
+
+    function initUI() {
+      statusMsg.style.display = "none";
+      renderEras();
+      renderSeasons();
+    }
 
     function renderEras() {
+      const eras = ["Все", ...new Set(SEASONS_DATA.map(s => s.era))];
       erasContainer.innerHTML = eras.map(era => `
-        <button class="era-btn ${era === currentEra ? 'active' : ''}" onclick="selectEra('${era}')">
+        <button class="era-btn ${era === currentEra ? 'active' : ''}" onclick="selectEra('${era.replace(/'/g, "\'")}')">
           ${era}
         </button>
       `).join("");
@@ -395,55 +476,138 @@
       renderSeasons();
     }
 
+    // Извлекаем количество серий из описания (например "60 серий" -> 60)
+    function extractEpisodeCount(desc) {
+      const match = desc.match(/(\d+)\s*(?:сери|эпизод|выпуск)/i);
+      return match ? parseInt(match[1], 10) : 0;
+    }
+
     function renderSeasons() {
       const q = searchQuery.toLowerCase().trim();
       const filtered = SEASONS_DATA.filter(s => {
         const matchEra = currentEra === "Все" || s.era === currentEra;
-        const matchTitle = s.title.toLowerCase().includes(q) || s.year.includes(q);
-        const matchEp = s.episodes.some(ep => ep.name.toLowerCase().includes(q) || ep.num.toLowerCase().includes(q));
-        return matchEra && (matchTitle || matchEp);
+        const matchText = s.season.toLowerCase().includes(q) || s.year.includes(q) || s.desc.toLowerCase().includes(q);
+        return matchEra && matchText;
       });
 
-      seasonsGrid.innerHTML = filtered.map(s => `
-        <div class="card" onclick="openSeason('${s.id}')">
-          <img class="card-cover" src="${s.cover}" alt="${s.title}" loading="lazy" />
-          <div class="card-body">
-            <div>
-              <div class="card-year">${s.year} • ${s.era}</div>
-              <div class="card-title">${s.title}</div>
+      seasonsGrid.innerHTML = filtered.map((s, index) => {
+        const count = extractEpisodeCount(s.desc);
+        const realIndex = SEASONS_DATA.indexOf(s);
+        return `
+          <div class="card" onclick="openSeason(${realIndex})">
+            <img class="card-cover" src="${s.cover}" alt="${s.season}" loading="lazy" />
+            <div class="card-body">
+              <div>
+                <div class="card-year">${s.year} • ${s.era}</div>
+                <div class="card-title">${s.season}</div>
+              </div>
+              <div class="card-meta">${count > 0 ? 'Серий: ' + count : 'Открыть плейлист'}</div>
             </div>
-            <div class="card-meta">Серий: ${s.episodes.length}</div>
           </div>
-        </div>
-      `).join("");
+        `;
+      }).join("");
+    }
+
+    // Парсинг owner_id и album_id из ссылки вида https://vkvideo.ru/playlist/-1230960_44971289
+    function parsePlaylistIds(url) {
+      const match = url.match(/playlist\/(-?\d+)_(\d+)/);
+      if (!match) return null;
+      return { owner_id: match[1], album_id: match[2] };
+    }
+
+    // Загрузка видео из плейлиста через JSONP к VK API (если указан VK_SERVICE_TOKEN)
+    function fetchVKPlaylistVideos(ownerId, albumId) {
+      const cacheKey = `${ownerId}_${albumId}`;
+      if (playlistCache[cacheKey]) return Promise.resolve(playlistCache[cacheKey]);
+
+      return new Promise((resolve, reject) => {
+        const cbName = "vkCb_" + Math.random().toString(36).substring(2, 9);
+        const script = document.createElement("script");
+
+        window[cbName] = function(data) {
+          delete window[cbName];
+          document.body.removeChild(script);
+          if (data && data.response && data.response.items) {
+            playlistCache[cacheKey] = data.response.items;
+            resolve(data.response.items);
+          } else {
+            reject(new Error("API не вернул список видео"));
+          }
+        };
+
+        script.onerror = () => {
+          delete window[cbName];
+          document.body.removeChild(script);
+          reject(new Error("Ошибка сети при запросе к VK API"));
+        };
+
+        script.src = `https://api.vk.com/method/video.get?owner_id=${ownerId}&album_id=${albumId}&count=200&access_token=${VK_SERVICE_TOKEN}&v=${VK_API_VERSION}&callback=${cbName}`;
+        document.body.appendChild(script);
+      });
     }
 
     const modalOverlay = document.getElementById("modalOverlay");
     const closeModal = document.getElementById("closeModal");
 
-    function openSeason(id) {
-      const season = SEASONS_DATA.find(s => s.id === id);
-      if (!season) return;
+    async function openSeason(index) {
+      const s = SEASONS_DATA[index];
+      if (!s) return;
 
-      document.getElementById("modalTitle").textContent = season.title;
-      document.getElementById("modalDesc").textContent = season.desc;
+      document.getElementById("modalTitle").textContent = s.season;
+      document.getElementById("modalDesc").textContent = s.desc;
 
       const plBtn = document.getElementById("modalPlaylistBtn");
-      if (season.playlistUrl) {
-        plBtn.href = season.playlistUrl;
+      const episodesGrid = document.getElementById("episodesGrid");
+
+      if (s.playlist) {
+        plBtn.href = s.playlist;
         plBtn.style.display = "block";
       } else {
         plBtn.style.display = "none";
       }
 
-      document.getElementById("episodesGrid").innerHTML = season.episodes.map(ep => `
-        <a href="${ep.url}" target="_blank" class="ep-btn">
-          <span class="ep-num">${ep.num}</span>
-          <span class="ep-name">${ep.name}</span>
-        </a>
-      `).join("");
-
+      episodesGrid.innerHTML = "";
       modalOverlay.classList.add("open");
+
+      const ids = parsePlaylistIds(s.playlist);
+
+      // Вариант 1: Если указан сервисный токен ВК — подтягиваем реальные видео и названия серий из плейлиста
+      if (VK_SERVICE_TOKEN && ids) {
+        episodesGrid.innerHTML = `<div style="grid-column: 1/-1; text-align:center; color:var(--text-sec); padding:12px;">Загрузка серий из плейлиста ВК...</div>`;
+        try {
+          const videos = await fetchVKPlaylistVideos(ids.owner_id, ids.album_id);
+          // ВК часто отдаёт видео в обратном порядке (от новых к старым), при необходимости можно раскомментировать .reverse()
+          const orderedVideos = [...videos].reverse();
+          episodesGrid.innerHTML = orderedVideos.map((v, idx) => {
+            const videoUrl = `https://vkvideo.ru/video${v.owner_id}_${v.id}`;
+            return `
+              <a href="${videoUrl}" target="_blank" class="ep-btn">
+                <span class="ep-num">Серия ${String(idx + 1).padStart(2, '0')}</span>
+                <span class="ep-name">${v.title}</span>
+              </a>
+            `;
+          }).join("");
+          return;
+        } catch (e) {
+          console.warn("Не удалось загрузить через VK API, включаем автогенерацию кнопок:", e);
+        }
+      }
+
+      // Вариант 2 (без токена): Автоматически создаём кнопки по числу серий из описания (например "60 серий")
+      const count = extractEpisodeCount(s.desc);
+      if (count > 0 && s.playlist) {
+        let buttonsHtml = "";
+        for (let i = 1; i <= count; i++) {
+          const numStr = String(i).padStart(2, '0');
+          buttonsHtml += `
+            <a href="${s.playlist}" target="_blank" class="ep-btn">
+              <span class="ep-num">Серия ${numStr}</span>
+              <span class="ep-name">Смотреть в плейлисте</span>
+            </a>
+          `;
+        }
+        episodesGrid.innerHTML = buttonsHtml;
+      }
     }
 
     closeModal.onclick = () => modalOverlay.classList.remove("open");
@@ -456,8 +620,7 @@
       renderSeasons();
     });
 
-    renderEras();
-    renderSeasons();
+    loadCatalog();
   </script>
 </body>
 </html>
