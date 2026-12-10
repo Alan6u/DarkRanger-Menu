@@ -101,9 +101,11 @@
     .status-bar {
       max-width: 960px;
       margin: 10px auto 0;
-      padding: 0 14px;
+      padding: 8px 14px;
       font-size: 12px;
       color: #d9381e;
+      background: var(--bg-card);
+      border-radius: 8px;
       display: none;
     }
 
@@ -343,9 +345,9 @@
     try {
       if (window.vkBridge) {
         vkBridge.send("VKWebAppInit");
-        vkBridge.subscribe((e) => {
+        vkBridge.subscribe(function(e) {
           if (e.detail && e.detail.type === "VKWebAppUpdateConfig") {
-            const scheme = e.detail.data.scheme;
+            var scheme = e.detail.data.scheme;
             if (scheme === "space_gray" || scheme === "vkcom_dark") {
               document.body.classList.add("dark");
             } else {
@@ -356,17 +358,22 @@
       }
     } catch (e) {}
 
-    let SEASONS_DATA = [];
-    let EPISODES_BY_SEASON = {};
-    let currentEra = "Все";
-    let searchQuery = "";
-    let activeSeasonEpisodes = [];
-    let currentDubFilter = "Все";
+    var SEASONS_DATA = [];
+    var EPISODES_BY_SEASON = {};
+    var currentEra = "Все";
+    var searchQuery = "";
+    var activeSeasonEpisodes = [];
+    var currentDubFilter = "Все";
 
-    const erasContainer = document.getElementById("erasContainer");
-    const seasonsGrid = document.getElementById("seasonsGrid");
-    const searchInput = document.getElementById("searchInput");
-    const statusBar = document.getElementById("statusBar");
+    var erasContainer = document.getElementById("erasContainer");
+    var seasonsGrid = document.getElementById("seasonsGrid");
+    var searchInput = document.getElementById("searchInput");
+    var statusBar = document.getElementById("statusBar");
+
+    window.onerror = function(msg, url, line) {
+      statusBar.style.display = "block";
+      statusBar.textContent = "Ошибка скрипта (строка " + line + "): " + msg;
+    };
 
     function escapeHtml(str) {
       return String(str)
@@ -381,20 +388,19 @@
     }
 
     function parseCSV(text) {
-      const rows = [];
-      let row = [];
-      let cur = "";
-      let inQuotes = false;
+      var rows = [];
+      var row = [];
+      var cur = "";
+      var inQuotes = false;
 
-      // Определяем разделитель (запятая или точка с запятой, если Excel сохранил с ;)
-      const firstLine = text.split(/
+      var firstLine = text.split(/
 ?
 /)[0] || "";
-      const delimiter = (firstLine.split(";").length > firstLine.split(",").length) ? ";" : ",";
+      var delimiter = (firstLine.split(";").length > firstLine.split(",").length) ? ";" : ",";
 
-      for (let i = 0; i < text.length; i++) {
-        const ch = text[i];
-        const next = text[i + 1];
+      for (var i = 0; i < text.length; i++) {
+        var ch = text[i];
+        var next = text[i + 1];
 
         if (inQuotes) {
           if (ch === '"' && next === '"') {
@@ -438,23 +444,25 @@
       return rows;
     }
 
-    async function loadLocalCsv(filename) {
-      const res = await fetch("./" + filename + "?v=" + Date.now());
-      if (!res.ok) {
-        throw new Error("Файл " + filename + " не найден в репозитории (HTTP " + res.status + ")");
-      }
-      const text = await res.text();
-      return parseCSV(text);
+    function loadLocalCsv(filename) {
+      return fetch("./" + filename + "?v=" + Date.now()).then(function(res) {
+        if (!res.ok) {
+          throw new Error("Файл " + filename + " не найден (HTTP " + res.status + "). Проверьте точное имя файла в репозитории.");
+        }
+        return res.text();
+      }).then(function(text) {
+        return parseCSV(text);
+      });
     }
 
     function parseEpisodes(rows) {
       if (!rows || rows.length === 0) return [];
-      let startIdx = 0;
-      let colSeason = 0;
-      let colTitle = 1;
-      let colUrl = 2;
+      var startIdx = 0;
+      var colSeason = 0;
+      var colTitle = 1;
+      var colUrl = 2;
 
-      const first = rows[0].map(c => c.replace(/^﻿/, "").toLowerCase());
+      var first = rows[0].map(function(c) { return c.replace(/^﻿/, "").toLowerCase(); });
       if (first.indexOf("season") !== -1 || first.indexOf("title") !== -1 || first.indexOf("url") !== -1) {
         if (first.indexOf("season") !== -1) colSeason = first.indexOf("season");
         if (first.indexOf("title") !== -1) colTitle = first.indexOf("title");
@@ -462,12 +470,12 @@
         startIdx = 1;
       }
 
-      const list = [];
-      for (let i = startIdx; i < rows.length; i++) {
-        const r = rows[i];
-        const seasonName = (r[colSeason] || "").trim();
-        const title = (r[colTitle] || "").trim();
-        const url = (r[colUrl] || "").trim();
+      var list = [];
+      for (var i = startIdx; i < rows.length; i++) {
+        var r = rows[i];
+        var seasonName = (r[colSeason] || "").trim();
+        var title = (r[colTitle] || "").trim();
+        var url = (r[colUrl] || "").trim();
         if (!seasonName || !title || !url) continue;
         list.push({ season: seasonName, title: title, url: url });
       }
@@ -475,12 +483,20 @@
     }
 
     function renderEras() {
-      const eras = ["Все", ...new Set(SEASONS_DATA.map(s => s.era))];
-      erasContainer.innerHTML = eras.map(era =>
-        '<button class="era-btn ' + (era === currentEra ? "active" : "") + '" onclick="selectEra('' + escapeAttr(era) + '')">' +
+      var seen = {};
+      var eras = ["Все"];
+      for (var i = 0; i < SEASONS_DATA.length; i++) {
+        var e = SEASONS_DATA[i].era;
+        if (e && !seen[e]) {
+          seen[e] = true;
+          eras.push(e);
+        }
+      }
+      erasContainer.innerHTML = eras.map(function(era) {
+        return '<button class="era-btn ' + (era === currentEra ? "active" : "") + '" onclick="selectEra('' + escapeAttr(era) + '')">' +
           escapeHtml(era) +
-        '</button>'
-      ).join("");
+        '</button>';
+      }).join("");
     }
 
     function selectEra(era) {
@@ -490,24 +506,24 @@
     }
 
     function extractEpisodeCount(desc) {
-      const match = desc.match(/(\d+)\s*(?:сери|эпизод|выпуск)/i);
+      var match = desc.match(/(\d+)\s*(?:сери|эпизод|выпуск)/i);
       return match ? parseInt(match[1], 10) : 0;
     }
 
     function renderSeasons() {
-      const q = searchQuery.toLowerCase().trim();
-      const filtered = SEASONS_DATA.filter(s => {
-        const matchEra = currentEra === "Все" || s.era === currentEra;
-        const eps = EPISODES_BY_SEASON[s.season] || [];
-        const matchSeason = s.season.toLowerCase().indexOf(q) !== -1 || s.year.indexOf(q) !== -1 || s.desc.toLowerCase().indexOf(q) !== -1;
-        const matchEpisode = eps.some(ep => ep.title.toLowerCase().indexOf(q) !== -1);
+      var q = searchQuery.toLowerCase().trim();
+      var filtered = SEASONS_DATA.filter(function(s) {
+        var matchEra = currentEra === "Все" || s.era === currentEra;
+        var eps = EPISODES_BY_SEASON[s.season] || [];
+        var matchSeason = s.season.toLowerCase().indexOf(q) !== -1 || s.year.indexOf(q) !== -1 || s.desc.toLowerCase().indexOf(q) !== -1;
+        var matchEpisode = eps.some(function(ep) { return ep.title.toLowerCase().indexOf(q) !== -1; });
         return matchEra && (matchSeason || matchEpisode);
       });
 
-      seasonsGrid.innerHTML = filtered.map((s) => {
-        const eps = EPISODES_BY_SEASON[s.season];
-        const count = eps ? eps.length : extractEpisodeCount(s.desc);
-        const realIndex = SEASONS_DATA.indexOf(s);
+      seasonsGrid.innerHTML = filtered.map(function(s) {
+        var eps = EPISODES_BY_SEASON[s.season];
+        var count = eps ? eps.length : extractEpisodeCount(s.desc);
+        var realIndex = SEASONS_DATA.indexOf(s);
         return (
           '<div class="card" onclick="openSeason(' + realIndex + ')">' +
             '<img class="card-cover" src="' + escapeHtml(s.cover) + '" alt="' + escapeHtml(s.season) + '" loading="lazy" />' +
@@ -524,7 +540,7 @@
     }
 
     function detectDubTag(title) {
-      const t = title.toLowerCase();
+      var t = title.toLowerCase();
       if (t.indexOf("двадва") !== -1 || t.indexOf("2x2") !== -1 || t.indexOf("2х2") !== -1) return "2x2 (двадва)";
       if (t.indexOf("рен") !== -1) return "Рен-ТВ";
       if (t.indexOf("иванов") !== -1) return "Иванов";
@@ -535,17 +551,19 @@
     }
 
     function formatEpisodeButton(ep) {
-      const shortMatch = ep.title.match(/^(\d+)\s*\(([^)]+)\)/);
+      var shortMatch = ep.title.match(/^(\d+)\s*\(([^)]+)\)/);
       if (shortMatch) {
+        var num1 = shortMatch[1].length < 2 ? "0" + shortMatch[1] : shortMatch[1];
         return {
-          top: "Серия " + shortMatch[1].padStart(2, "0"),
+          top: "Серия " + num1,
           bottom: shortMatch[2]
         };
       }
-      const fullMatch = ep.title.match(/эпизод\s*(\d+)/i);
+      var fullMatch = ep.title.match(/эпизод\s*(\d+)/i);
       if (fullMatch) {
+        var num2 = fullMatch[1].length < 2 ? "0" + fullMatch[1] : fullMatch[1];
         return {
-          top: "Серия " + fullMatch[1].padStart(2, "0"),
+          top: "Серия " + num2,
           bottom: ep.title.indexOf("оригинал") !== -1 ? "Оригинал (576p)" : ep.title
         };
       }
@@ -556,17 +574,25 @@
     }
 
     function renderDubFilters() {
-      const dubFilters = document.getElementById("dubFilters");
+      var dubFilters = document.getElementById("dubFilters");
       if (!activeSeasonEpisodes || activeSeasonEpisodes.length === 0) {
         dubFilters.innerHTML = "";
         return;
       }
-      const tags = ["Все", ...new Set(activeSeasonEpisodes.map(ep => detectDubTag(ep.title)))];
-      dubFilters.innerHTML = tags.map(tag =>
-        '<button class="dub-btn ' + (tag === currentDubFilter ? "active" : "") + '" onclick="selectDubFilter('' + escapeAttr(tag) + '')">' +
+      var seen = {};
+      var tags = ["Все"];
+      for (var i = 0; i < activeSeasonEpisodes.length; i++) {
+        var tag = detectDubTag(activeSeasonEpisodes[i].title);
+        if (!seen[tag]) {
+          seen[tag] = true;
+          tags.push(tag);
+        }
+      }
+      dubFilters.innerHTML = tags.map(function(tag) {
+        return '<button class="dub-btn ' + (tag === currentDubFilter ? "active" : "") + '" onclick="selectDubFilter('' + escapeAttr(tag) + '')">' +
           escapeHtml(tag) +
-        '</button>'
-      ).join("");
+        '</button>';
+      }).join("");
     }
 
     function selectDubFilter(tag) {
@@ -576,13 +602,13 @@
     }
 
     function renderModalEpisodes() {
-      const episodesGrid = document.getElementById("episodesGrid");
-      const list = currentDubFilter === "Все"
+      var episodesGrid = document.getElementById("episodesGrid");
+      var list = currentDubFilter === "Все"
         ? activeSeasonEpisodes
-        : activeSeasonEpisodes.filter(ep => detectDubTag(ep.title) === currentDubFilter);
+        : activeSeasonEpisodes.filter(function(ep) { return detectDubTag(ep.title) === currentDubFilter; });
 
-      episodesGrid.innerHTML = list.map(ep => {
-        const formatted = formatEpisodeButton(ep);
+      episodesGrid.innerHTML = list.map(function(ep) {
+        var formatted = formatEpisodeButton(ep);
         return (
           '<a href="' + escapeHtml(ep.url) + '" target="_blank" class="ep-btn">' +
             '<span class="ep-num">' + escapeHtml(formatted.top) + '</span>' +
@@ -592,19 +618,19 @@
       }).join("");
     }
 
-    const modalOverlay = document.getElementById("modalOverlay");
-    const closeModal = document.getElementById("closeModal");
+    var modalOverlay = document.getElementById("modalOverlay");
+    var closeModal = document.getElementById("closeModal");
 
     function openSeason(index) {
-      const s = SEASONS_DATA[index];
+      var s = SEASONS_DATA[index];
       if (!s) return;
 
       document.getElementById("modalTitle").textContent = s.season;
       document.getElementById("modalDesc").textContent = s.desc;
 
-      const plBtn = document.getElementById("modalPlaylistBtn");
-      const dubFilters = document.getElementById("dubFilters");
-      const episodesGrid = document.getElementById("episodesGrid");
+      var plBtn = document.getElementById("modalPlaylistBtn");
+      var dubFilters = document.getElementById("dubFilters");
+      var episodesGrid = document.getElementById("episodesGrid");
 
       if (s.playlist) {
         plBtn.href = s.playlist;
@@ -613,7 +639,7 @@
         plBtn.style.display = "none";
       }
 
-      const seasonEps = EPISODES_BY_SEASON[s.season];
+      var seasonEps = EPISODES_BY_SEASON[s.season];
       if (seasonEps && seasonEps.length > 0) {
         activeSeasonEpisodes = seasonEps;
         currentDubFilter = "Все";
@@ -622,11 +648,11 @@
       } else {
         activeSeasonEpisodes = [];
         dubFilters.innerHTML = "";
-        const count = extractEpisodeCount(s.desc);
+        var count = extractEpisodeCount(s.desc);
         if (count > 0 && s.playlist) {
-          let buttonsHtml = "";
-          for (let i = 1; i <= count; i++) {
-            const numStr = String(i).padStart(2, "0");
+          var buttonsHtml = "";
+          for (var i = 1; i <= count; i++) {
+            var numStr = i < 10 ? "0" + i : String(i);
             buttonsHtml +=
               '<a href="' + escapeHtml(s.playlist) + '" target="_blank" class="ep-btn">' +
                 '<span class="ep-num">Серия ' + numStr + '</span>' +
@@ -642,26 +668,27 @@
       modalOverlay.classList.add("open");
     }
 
-    closeModal.onclick = () => modalOverlay.classList.remove("open");
-    modalOverlay.onclick = (e) => {
+    closeModal.onclick = function() { modalOverlay.classList.remove("open"); };
+    modalOverlay.onclick = function(e) {
       if (e.target === modalOverlay) modalOverlay.classList.remove("open");
     };
 
-    searchInput.addEventListener("input", (e) => {
+    searchInput.addEventListener("input", function(e) {
       searchQuery = e.target.value;
       renderSeasons();
     });
 
-    async function init() {
-      try {
-        const [seasonRows, episodeRows] = await Promise.all([
-          loadLocalCsv("seasons.csv"),
-          loadLocalCsv("episodes.csv").catch(() => [])
-        ]);
+    function init() {
+      Promise.all([
+        loadLocalCsv("seasons.csv"),
+        loadLocalCsv("episodes.csv").catch(function() { return []; })
+      ]).then(function(results) {
+        var seasonRows = results[0];
+        var episodeRows = results[1];
 
         if (seasonRows.length > 1) {
-          const headers = seasonRows[0].map(h => h.replace(/^﻿/, "").toLowerCase());
-          const idx = {
+          var headers = seasonRows[0].map(function(h) { return h.replace(/^﻿/, "").toLowerCase(); });
+          var idx = {
             era: headers.indexOf("era"),
             year: headers.indexOf("year"),
             season: headers.indexOf("season"),
@@ -671,36 +698,43 @@
           };
 
           SEASONS_DATA = seasonRows.slice(1)
-            .filter(r => idx.season !== -1 && r[idx.season])
-            .map(r => ({
-              era: (idx.era !== -1 && r[idx.era]) ? r[idx.era] : "Другое",
-              year: (idx.year !== -1 && r[idx.year]) ? r[idx.year] : "",
-              season: r[idx.season],
-              cover: (idx.cover !== -1 && r[idx.cover]) ? r[idx.cover] : "https://placehold.co/640x360/2688eb/ffffff?text=Power+Rangers",
-              desc: (idx.desc !== -1 && r[idx.desc]) ? r[idx.desc] : "",
-              playlist: (idx.playlist !== -1 && r[idx.playlist]) ? r[idx.playlist] : ""
-            }));
+            .filter(function(r) { return idx.season !== -1 && r[idx.season]; })
+            .map(function(r) {
+              return {
+                era: (idx.era !== -1 && r[idx.era]) ? r[idx.era] : "Другое",
+                year: (idx.year !== -1 && r[idx.year]) ? r[idx.year] : "",
+                season: r[idx.season],
+                cover: (idx.cover !== -1 && r[idx.cover]) ? r[idx.cover] : "https://placehold.co/640x360/2688eb/ffffff?text=Power+Rangers",
+                desc: (idx.desc !== -1 && r[idx.desc]) ? r[idx.desc] : "",
+                playlist: (idx.playlist !== -1 && r[idx.playlist]) ? r[idx.playlist] : ""
+              };
+            });
         }
 
-        const cleanEps = parseEpisodes(episodeRows);
-        const grouped = {};
-        for (let i = 0; i < cleanEps.length; i++) {
-          const ep = cleanEps[i];
+        if (SEASONS_DATA.length === 0) {
+          statusBar.style.display = "block";
+          statusBar.textContent = "Файл seasons.csv прочитан, но в нём не найдена колонка season или строки пустые.";
+        }
+
+        var cleanEps = parseEpisodes(episodeRows);
+        var grouped = {};
+        for (var i = 0; i < cleanEps.length; i++) {
+          var ep = cleanEps[i];
           if (!grouped[ep.season]) grouped[ep.season] = [];
           grouped[ep.season].push(ep);
         }
 
-        for (const sKey in grouped) {
+        for (var sKey in grouped) {
           grouped[sKey].reverse();
         }
         EPISODES_BY_SEASON = grouped;
 
         renderEras();
         renderSeasons();
-      } catch (err) {
+      }).catch(function(err) {
         statusBar.style.display = "block";
         statusBar.textContent = err.message;
-      }
+      });
     }
 
     init();
