@@ -98,6 +98,15 @@
       color: #ffffff;
     }
 
+    .status-bar {
+      max-width: 960px;
+      margin: 10px auto 0;
+      padding: 0 14px;
+      font-size: 12px;
+      color: var(--text-sec);
+      display: none;
+    }
+
     .grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
@@ -312,6 +321,7 @@
     <div class="eras" id="erasContainer"></div>
   </div>
 
+  <div class="status-bar" id="statusBar"></div>
   <div class="grid" id="seasonsGrid"></div>
 
   <div class="modal-overlay" id="modalOverlay">
@@ -371,75 +381,117 @@
     const erasContainer = document.getElementById("erasContainer");
     const seasonsGrid = document.getElementById("seasonsGrid");
     const searchInput = document.getElementById("searchInput");
+    const statusBar = document.getElementById("statusBar");
 
     renderEras();
     renderSeasons();
 
-    function fetchSheetJsonp(gid) {
-      return new Promise((resolve, reject) => {
-        const cbName = "gvizCb_" + gid + "_" + Math.random().toString(36).substring(2, 8);
-        window.google = window.google || {};
-        window.google.visualization = window.google.visualization || {};
-        window.google.visualization.Query = window.google.visualization.Query || {};
+    function parseCSV(text) {
+      const rows = [];
+      let row = [];
+      let cur = "";
+      let inQuotes = false;
 
-        const origSetResponse = window.google.visualization.Query.setResponse;
-        window[cbName] = function(response) {
-          delete window[cbName];
-          resolve(response);
-        };
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        const next = text[i + 1];
 
-        const script = document.createElement("script");
-        script.src = `https://docs.google.com/spreadsheets/d/e/${SHEET_ID}/gviz/tq?tqx=out:json;responseHandler:${cbName}&gid=${gid}&_=${Date.now()}`;
-        script.onerror = () => {
-          delete window[cbName];
-          reject(new Error("Ошибка сети при загрузке листа " + gid));
-        };
-        document.body.appendChild(script);
-      });
+        if (inQuotes) {
+          if (ch === '"' && next === '"') {
+            cur += '"';
+            i++;
+          } else if (ch === '"') {
+            inQuotes = false;
+          } else {
+            cur += ch;
+          }
+        } else {
+          if (ch === '"') {
+            inQuotes = true;
+          } else if (ch === ',') {
+            row.push(cur.trim());
+            cur = "";
+          } else if (ch === '
+' && next === '
+') {
+            row.push(cur.trim());
+            rows.push(row);
+            row = [];
+            cur = "";
+            i++;
+          } else if (ch === '
+' || ch === '
+') {
+            row.push(cur.trim());
+            rows.push(row);
+            row = [];
+            cur = "";
+          } else {
+            cur += ch;
+          }
+        }
+      }
+      if (cur.length > 0 || row.length > 0) {
+        row.push(cur.trim());
+        rows.push(row);
+      }
+      return rows;
     }
 
-    function parseGvizTable(response) {
-      if (!response || response.status === "error" || !response.table) return [];
-      const cols = response.table.cols.map(c => (c.label || "").trim().toLowerCase());
-      const rows = response.table.rows || [];
+    async function fetchSheetCsv(gid) {
+      const targetUrl = `https://docs.google.com/spreadsheets/d/e/${SHEET_ID}/pub?gid=${gid}&single=true&output=csv&_=${Date.now()}`;
+      // Пробуем сначала прямой запрос, а при блокировке CORS/редиректа — через публичный CORS-прокси
+      const urlsToTry = [
+        targetUrl,
+        `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
+        `https://corsproxy.io/?${encodeURIComponent(targetUrl)}`
+      ];
 
-      const hasLabels = cols.some(c => c.length > 0);
-      let headers = cols;
-      let startRow = 0;
-
-      if (!hasLabels && rows.length > 0 && rows[0].c) {
-        headers = rows[0].c.map(cell => (cell && cell.v !== null ? String(cell.v) : "").trim().toLowerCase());
-        startRow = 1;
+      let lastErr = null;
+      for (const u of urlsToTry) {
+        try {
+          const res = await fetch(u);
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const text = await res.text();
+          if (text && !text.trim().startsWith("<!DOCTYPE") && !text.trim().startsWith("<html")) {
+            return parseCSV(text);
+          }
+        } catch (e) {
+          lastErr = e;
+        }
       }
-
-      const result = [];
-      for (let i = startRow; i < rows.length; i++) {
-        if (!rows[i].c) continue;
-        const obj = {};
-        headers.forEach((h, idx) => {
-          const cell = rows[i].c[idx];
-          obj[h] = (cell && cell.v !== null) ? String(cell.v).trim() : "";
-        });
-        obj._raw = rows[i].c.map(cell => (cell && cell.v !== null) ? String(cell.v).trim() : "");
-        result.push(obj);
-      }
-      return result;
+      throw lastErr || new Error("Не удалось загрузить лист " + gid);
     }
 
-    // Очистка мусорных строк из выгрузки браузера (таймкоды 21:24, ссылки на FAQ, дубли URL)
-    function cleanEpisodeRows(rawRows) {
+    function cleanEpisodeRows(rows) {
       const seenUrls = new Set();
       const cleaned = [];
       const timecodeRegex = /^\d{1,2}:\d{2}(:\d{2})?$/;
 
-      for (const r of rawRows) {
-        const seasonName = (r.season || r._raw[0] || "").trim();
-        const title = (r.title || r._raw[1] || "").trim();
-        const url = (r.url || r._raw[2] || "").trim();
+      // Проверяем, есть ли шапка в первой строке
+      let startIdx = 0;
+      let colSeason = 0;
+      let colTitle = 1;
+      let colUrl = 2;
+
+      if (rows.length > 0) {
+        const first = rows[0].map(c => c.replace(/^﻿/, '').toLowerCase());
+        if (first.includes("season") || first.includes("title") || first.includes("url")) {
+          if (first.indexOf("season") !== -1) colSeason = first.indexOf("season");
+          if (first.indexOf("title") !== -1) colTitle = first.indexOf("title");
+          if (first.indexOf("url") !== -1) colUrl = first.indexOf("url");
+          startIdx = 1;
+        }
+      }
+
+      for (let i = startIdx; i < rows.length; i++) {
+        const r = rows[i];
+        const seasonName = (r[colSeason] || "").trim();
+        const title = (r[colTitle] || "").trim();
+        const url = (r[colUrl] || "").trim();
 
         if (!seasonName || !title || !url) continue;
-        if (seasonName.toLowerCase() === "season") continue;
-        if (!url.includes("/video-") && !url.includes("/video")) continue;
+        if (!url.includes("/video")) continue;
         if (url.includes("video_faq") || url.includes("landings")) continue;
         if (timecodeRegex.test(title)) continue;
         if (seenUrls.has(url)) continue;
@@ -451,47 +503,60 @@
     }
 
     async function loadAllData() {
+      statusBar.style.display = "block";
+      statusBar.textContent = "Синхронизация с Google Таблицей...";
+
       try {
-        const [seasonsRes, episodesRes] = await Promise.all([
-          fetchSheetJsonp(SEASONS_GID),
-          fetchSheetJsonp(EPISODES_GID)
+        const [seasonRows, episodeRows] = await Promise.all([
+          fetchSheetCsv(SEASONS_GID),
+          fetchSheetCsv(EPISODES_GID)
         ]);
 
-        const seasonRows = parseGvizTable(seasonsRes);
-        const loadedSeasons = seasonRows
-          .filter(r => r.season && r.season.toLowerCase() !== "season")
-          .map(r => ({
-            era: r.era || "Другое",
-            year: r.year || "",
-            season: r.season,
-            cover: r.cover || "https://placehold.co/640x360/2688eb/ffffff?text=Power+Rangers",
-            desc: r.desc || "",
-            playlist: r.playlist || ""
-          }));
+        if (seasonRows.length > 1) {
+          const headers = seasonRows[0].map(h => h.replace(/^﻿/, '').toLowerCase());
+          const idx = {
+            era: headers.indexOf("era"),
+            year: headers.indexOf("year"),
+            season: headers.indexOf("season"),
+            cover: headers.indexOf("cover"),
+            desc: headers.indexOf("desc"),
+            playlist: headers.indexOf("playlist")
+          };
 
-        if (loadedSeasons.length > 0) {
-          SEASONS_DATA = loadedSeasons;
+          const loadedSeasons = seasonRows.slice(1)
+            .filter(r => idx.season !== -1 && r[idx.season])
+            .map(r => ({
+              era: (idx.era !== -1 && r[idx.era]) ? r[idx.era] : "Другое",
+              year: (idx.year !== -1 && r[idx.year]) ? r[idx.year] : "",
+              season: r[idx.season],
+              cover: (idx.cover !== -1 && r[idx.cover]) ? r[idx.cover] : "https://placehold.co/640x360/2688eb/ffffff?text=Power+Rangers",
+              desc: (idx.desc !== -1 && r[idx.desc]) ? r[idx.desc] : "",
+              playlist: (idx.playlist !== -1 && r[idx.playlist]) ? r[idx.playlist] : ""
+            }));
+
+          if (loadedSeasons.length > 0) {
+            SEASONS_DATA = loadedSeasons;
+          }
         }
 
-        const rawEpRows = parseGvizTable(episodesRes);
-        const cleanEps = cleanEpisodeRows(rawEpRows);
-
+        const cleanEps = cleanEpisodeRows(episodeRows);
         const grouped = {};
         for (const ep of cleanEps) {
           if (!grouped[ep.season]) grouped[ep.season] = [];
           grouped[ep.season].push(ep);
         }
 
-        // Разворачиваем порядок (в плейлисте ВК серии идут от 60 к 1)
         for (const sKey in grouped) {
           grouped[sKey].reverse();
         }
         EPISODES_BY_SEASON = grouped;
 
+        statusBar.style.display = "none";
         renderEras();
         renderSeasons();
       } catch (err) {
-        console.warn("Ошибка загрузки таблиц:", err);
+        statusBar.style.display = "block";
+        statusBar.textContent = "Не удалось загрузить таблицу: " + err.message;
       }
     }
 
@@ -554,7 +619,6 @@
     }
 
     function formatEpisodeButton(ep) {
-      // Если название вида "60 (двадва)" или "1 (Рен)"
       const shortMatch = ep.title.match(/^(\d+)\s*\(([^)]+)\)/);
       if (shortMatch) {
         return {
@@ -562,7 +626,6 @@
           bottom: shortMatch[2]
         };
       }
-      // Если название вида "Могучие Морфины..., сезон 1, эпизод 60, 576p (оригинал)"
       const fullMatch = ep.title.match(/эпизод\s*(\d+)/i);
       if (fullMatch) {
         return {
