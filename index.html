@@ -98,13 +98,6 @@
       color: #ffffff;
     }
 
-    .status-msg {
-      text-align: center;
-      padding: 16px;
-      color: var(--text-sec);
-      font-size: 13px;
-    }
-
     .grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
@@ -249,9 +242,19 @@
       margin-bottom: 14px;
     }
 
+    .api-notice {
+      font-size: 12px;
+      color: var(--text-sec);
+      background: var(--btn-ep-bg);
+      padding: 8px 10px;
+      border-radius: 8px;
+      margin-bottom: 12px;
+      display: none;
+    }
+
     .episodes-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(125px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(135px, 1fr));
       gap: 8px;
     }
 
@@ -294,7 +297,6 @@
     <div class="eras" id="erasContainer"></div>
   </div>
 
-  <div id="statusMsg" class="status-msg" style="display:none;"></div>
   <div class="grid" id="seasonsGrid"></div>
 
   <div class="modal-overlay" id="modalOverlay">
@@ -306,15 +308,16 @@
       <div class="modal-content">
         <div class="season-desc" id="modalDesc"></div>
         <a href="#" target="_blank" class="playlist-btn" id="modalPlaylistBtn" style="display:none;">▶ Смотреть весь плейлист сезона</a>
+        <div class="api-notice" id="apiNotice"></div>
         <div class="episodes-grid" id="episodesGrid"></div>
       </div>
     </div>
   </div>
 
   <script>
-    // Загрузка через JSONP (Google Visualization API) — обходит блокировки CORS и редиректы CSV
     const SHEET_ID = "2PACX-1vR7OlIE4T9yg-ik_wTazqxt3OjngCNNnwS9HuN10kIrFC3rRXr-6UzT4yubpQKqlEmsfZdbTm4oT_1h";
     const SHEET_GID = "0";
+    const VK_API_VERSION = "5.199";
 
     const FALLBACK_DATA = [
       {
@@ -344,27 +347,24 @@
     } catch (e) {}
 
     let SEASONS_DATA = FALLBACK_DATA;
+    let GLOBAL_VK_TOKEN = "";
     let currentEra = "Все";
     let searchQuery = "";
+    const playlistCache = {};
 
     const erasContainer = document.getElementById("erasContainer");
     const seasonsGrid = document.getElementById("seasonsGrid");
     const searchInput = document.getElementById("searchInput");
-    const statusMsg = document.getElementById("statusMsg");
 
-    // Сначала сразу рисуем базовый интерфейс, чтобы экран никогда не был пустым
     renderEras();
     renderSeasons();
 
-    // Подгружаем актуальные строки из Google Таблицы без CORS через JSONP
     window.google = window.google || {};
     window.google.visualization = window.google.visualization || {};
     window.google.visualization.Query = window.google.visualization.Query || {};
     window.google.visualization.Query.setResponse = function(response) {
       try {
-        if (!response || response.status === "error" || !response.table) {
-          throw new Error("Некорректный ответ таблицы");
-        }
+        if (!response || response.status === "error" || !response.table) return;
         const cols = response.table.cols.map(c => (c.label || "").trim().toLowerCase());
         const rows = response.table.rows || [];
 
@@ -374,10 +374,10 @@
           season: cols.indexOf("season"),
           cover: cols.indexOf("cover"),
           desc: cols.indexOf("desc"),
-          playlist: cols.indexOf("playlist")
+          playlist: cols.indexOf("playlist"),
+          token: cols.indexOf("token")
         };
 
-        // Если Google не вынес первую строку в label, берем её как заголовок из rows[0]
         let startRow = 0;
         if (idx.season === -1 && rows.length > 0) {
           const firstRowLabels = rows[0].c.map(cell => (cell && cell.v ? String(cell.v) : "").trim().toLowerCase());
@@ -387,6 +387,7 @@
           idx.cover = firstRowLabels.indexOf("cover");
           idx.desc = firstRowLabels.indexOf("desc");
           idx.playlist = firstRowLabels.indexOf("playlist");
+          idx.token = firstRowLabels.indexOf("token");
           startRow = 1;
         }
 
@@ -397,21 +398,27 @@
 
         const loaded = [];
         for (let i = startRow; i < rows.length; i++) {
+          const rowToken = getVal(rows[i], idx.token);
+          if (rowToken && !GLOBAL_VK_TOKEN) {
+            GLOBAL_VK_TOKEN = rowToken;
+          }
+
           const sName = getVal(rows[i], idx.season);
           if (!sName) continue;
+
           loaded.push({
             era: getVal(rows[i], idx.era) || "Другое",
             year: getVal(rows[i], idx.year),
             season: sName,
             cover: getVal(rows[i], idx.cover) || "https://placehold.co/640x360/2688eb/ffffff?text=Power+Rangers",
             desc: getVal(rows[i], idx.desc),
-            playlist: getVal(rows[i], idx.playlist)
+            playlist: getVal(rows[i], idx.playlist),
+            token: rowToken
           });
         }
 
         if (loaded.length > 0) {
           SEASONS_DATA = loaded;
-          statusMsg.style.display = "none";
           renderEras();
           renderSeasons();
         }
@@ -423,9 +430,6 @@
     function loadViaJsonp() {
       const script = document.createElement("script");
       script.src = `https://docs.google.com/spreadsheets/d/e/${SHEET_ID}/gviz/tq?tqx=out:json&gid=${SHEET_GID}&_=${Date.now()}`;
-      script.onerror = () => {
-        console.warn("Не удалось подключиться к Google Таблице, используются локальные данные.");
-      };
       document.body.appendChild(script);
     }
 
@@ -475,10 +479,48 @@
       }).join("");
     }
 
+    function parsePlaylistIds(url) {
+      if (!url) return null;
+      const match = url.match(/playlist\/(-?\d+)_(\d+)/);
+      if (!match) return null;
+      return { owner_id: match[1], album_id: match[2] };
+    }
+
+    function fetchVKPlaylistVideos(ownerId, albumId, token) {
+      const cacheKey = `${ownerId}_${albumId}`;
+      if (playlistCache[cacheKey]) return Promise.resolve(playlistCache[cacheKey]);
+
+      return new Promise((resolve, reject) => {
+        const cbName = "vkCb_" + Math.random().toString(36).substring(2, 9);
+        const script = document.createElement("script");
+
+        window[cbName] = function(data) {
+          delete window[cbName];
+          if (script.parentNode) script.parentNode.removeChild(script);
+          if (data && data.response && data.response.items) {
+            playlistCache[cacheKey] = data.response.items;
+            resolve(data.response.items);
+          } else {
+            const errMsg = (data && data.error && data.error.error_msg) ? data.error.error_msg : "Нет доступа к плейлисту";
+            reject(new Error(errMsg));
+          }
+        };
+
+        script.onerror = () => {
+          delete window[cbName];
+          if (script.parentNode) script.parentNode.removeChild(script);
+          reject(new Error("Ошибка сети VK API"));
+        };
+
+        script.src = `https://api.vk.com/method/video.get?owner_id=${ownerId}&album_id=${albumId}&count=200&access_token=${token}&v=${VK_API_VERSION}&callback=${cbName}`;
+        document.body.appendChild(script);
+      });
+    }
+
     const modalOverlay = document.getElementById("modalOverlay");
     const closeModal = document.getElementById("closeModal");
 
-    function openSeason(index) {
+    async function openSeason(index) {
       const s = SEASONS_DATA[index];
       if (!s) return;
 
@@ -487,6 +529,10 @@
 
       const plBtn = document.getElementById("modalPlaylistBtn");
       const episodesGrid = document.getElementById("episodesGrid");
+      const apiNotice = document.getElementById("apiNotice");
+
+      apiNotice.style.display = "none";
+      apiNotice.textContent = "";
 
       if (s.playlist) {
         plBtn.href = s.playlist;
@@ -498,6 +544,32 @@
       episodesGrid.innerHTML = "";
       modalOverlay.classList.add("open");
 
+      const ids = parsePlaylistIds(s.playlist);
+      const activeToken = s.token || GLOBAL_VK_TOKEN;
+
+      if (activeToken && ids) {
+        episodesGrid.innerHTML = `<div style="grid-column: 1/-1; text-align:center; color:var(--text-sec); padding:12px;">Загрузка списка видео из плейлиста ВК...</div>`;
+        try {
+          const videos = await fetchVKPlaylistVideos(ids.owner_id, ids.album_id, activeToken);
+          // ВК отдаёт плейлист от последнего добавленного к первому, разворачиваем в хронологический порядок
+          const orderedVideos = [...videos].reverse();
+          episodesGrid.innerHTML = orderedVideos.map((v, idx) => {
+            const videoUrl = `https://vkvideo.ru/video${v.owner_id}_${v.id}`;
+            return `
+              <a href="${videoUrl}" target="_blank" class="ep-btn">
+                <span class="ep-num">#${String(idx + 1).padStart(2, '0')}</span>
+                <span class="ep-name">${v.title}</span>
+              </a>
+            `;
+          }).join("");
+          return;
+        } catch (err) {
+          apiNotice.style.display = "block";
+          apiNotice.textContent = "VK API: " + err.message + " (показаны кнопки плейлиста)";
+        }
+      }
+
+      // Резервный режим: генерация кнопок по числу серий из описания
       const count = extractEpisodeCount(s.desc);
       if (count > 0 && s.playlist) {
         let buttonsHtml = "";
