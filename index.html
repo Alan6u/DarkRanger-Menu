@@ -100,9 +100,9 @@
 
     .status-msg {
       text-align: center;
-      padding: 40px 16px;
+      padding: 16px;
       color: var(--text-sec);
-      font-size: 15px;
+      font-size: 13px;
     }
 
     .grid {
@@ -294,7 +294,7 @@
     <div class="eras" id="erasContainer"></div>
   </div>
 
-  <div id="statusMsg" class="status-msg">Загрузка каталога...</div>
+  <div id="statusMsg" class="status-msg" style="display:none;"></div>
   <div class="grid" id="seasonsGrid"></div>
 
   <div class="modal-overlay" id="modalOverlay">
@@ -312,10 +312,10 @@
   </div>
 
   <script>
-    // Ваша ссылка на Google Таблицу (CSV)
-    const GOOGLE_SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vR7OlIE4T9yg-ik_wTazqxt3OjngCNNnwS9HuN10kIrFC3rRXr-6UzT4yubpQKqlEmsfZdbTm4oT_1h/pub?gid=0&single=true&output=csv";
+    // Загрузка через JSONP (Google Visualization API) — обходит блокировки CORS и редиректы CSV
+    const SHEET_ID = "2PACX-1vR7OlIE4T9yg-ik_wTazqxt3OjngCNNnwS9HuN10kIrFC3rRXr-6UzT4yubpQKqlEmsfZdbTm4oT_1h";
+    const SHEET_GID = "0";
 
-    // Запасные данные на случай сбоя сети
     const FALLBACK_DATA = [
       {
         era: "Zordon Era",
@@ -327,7 +327,6 @@
       }
     ];
 
-    // Безопасная инициализация VK Bridge (не ломает страницу, если скрипт не загрузился)
     try {
       if (window.vkBridge) {
         vkBridge.send('VKWebAppInit');
@@ -342,11 +341,9 @@
           }
         });
       }
-    } catch (e) {
-      console.warn("VK Bridge недоступен:", e);
-    }
+    } catch (e) {}
 
-    let SEASONS_DATA = [];
+    let SEASONS_DATA = FALLBACK_DATA;
     let currentEra = "Все";
     let searchQuery = "";
 
@@ -355,118 +352,81 @@
     const searchInput = document.getElementById("searchInput");
     const statusMsg = document.getElementById("statusMsg");
 
-    function parseCSV(text) {
-      const rows = [];
-      let row = [];
-      let cur = "";
-      let inQuotes = false;
+    // Сначала сразу рисуем базовый интерфейс, чтобы экран никогда не был пустым
+    renderEras();
+    renderSeasons();
 
-      for (let i = 0; i < text.length; i++) {
-        const ch = text[i];
-        const next = text[i + 1];
-
-        if (inQuotes) {
-          if (ch === '"' && next === '"') {
-            cur += '"';
-            i++;
-          } else if (ch === '"') {
-            inQuotes = false;
-          } else {
-            cur += ch;
-          }
-        } else {
-          if (ch === '"') {
-            inQuotes = true;
-          } else if (ch === ',') {
-            row.push(cur.trim());
-            cur = "";
-          } else if (ch === '
-' && next === '
-') {
-            row.push(cur.trim());
-            rows.push(row);
-            row = [];
-            cur = "";
-            i++;
-          } else if (ch === '
-' || ch === '
-') {
-            row.push(cur.trim());
-            rows.push(row);
-            row = [];
-            cur = "";
-          } else {
-            cur += ch;
-          }
-        }
-      }
-      if (cur.length > 0 || row.length > 0) {
-        row.push(cur.trim());
-        rows.push(row);
-      }
-      return rows;
-    }
-
-    async function loadCatalog() {
-      if (!GOOGLE_SHEET_CSV_URL) {
-        SEASONS_DATA = FALLBACK_DATA;
-        initUI();
-        return;
-      }
-
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 8000);
-
+    // Подгружаем актуальные строки из Google Таблицы без CORS через JSONP
+    window.google = window.google || {};
+    window.google.visualization = window.google.visualization || {};
+    window.google.visualization.Query = window.google.visualization.Query || {};
+    window.google.visualization.Query.setResponse = function(response) {
       try {
-        const res = await fetch(GOOGLE_SHEET_CSV_URL, { signal: controller.signal });
-        clearTimeout(timeoutId);
-        if (!res.ok) throw new Error("HTTP " + res.status);
+        if (!response || response.status === "error" || !response.table) {
+          throw new Error("Некорректный ответ таблицы");
+        }
+        const cols = response.table.cols.map(c => (c.label || "").trim().toLowerCase());
+        const rows = response.table.rows || [];
 
-        const csvText = await res.text();
-        const rows = parseCSV(csvText);
-
-        if (rows.length < 2) throw new Error("В таблице нет строк с данными");
-
-        const headers = rows[0].map(h => h.replace(/^﻿/, '').toLowerCase());
         const idx = {
-          era: headers.indexOf("era"),
-          year: headers.indexOf("year"),
-          season: headers.indexOf("season"),
-          cover: headers.indexOf("cover"),
-          desc: headers.indexOf("desc"),
-          playlist: headers.indexOf("playlist")
+          era: cols.indexOf("era"),
+          year: cols.indexOf("year"),
+          season: cols.indexOf("season"),
+          cover: cols.indexOf("cover"),
+          desc: cols.indexOf("desc"),
+          playlist: cols.indexOf("playlist")
         };
 
-        if (idx.season === -1) throw new Error("Не найден столбец season");
+        // Если Google не вынес первую строку в label, берем её как заголовок из rows[0]
+        let startRow = 0;
+        if (idx.season === -1 && rows.length > 0) {
+          const firstRowLabels = rows[0].c.map(cell => (cell && cell.v ? String(cell.v) : "").trim().toLowerCase());
+          idx.era = firstRowLabels.indexOf("era");
+          idx.year = firstRowLabels.indexOf("year");
+          idx.season = firstRowLabels.indexOf("season");
+          idx.cover = firstRowLabels.indexOf("cover");
+          idx.desc = firstRowLabels.indexOf("desc");
+          idx.playlist = firstRowLabels.indexOf("playlist");
+          startRow = 1;
+        }
 
-        SEASONS_DATA = rows.slice(1)
-          .filter(r => r[idx.season])
-          .map(r => ({
-            era: (idx.era !== -1 && r[idx.era]) ? r[idx.era] : "Другое",
-            year: (idx.year !== -1 && r[idx.year]) ? r[idx.year] : "",
-            season: r[idx.season],
-            cover: (idx.cover !== -1 && r[idx.cover]) ? r[idx.cover] : "https://placehold.co/640x360/2688eb/ffffff?text=Power+Rangers",
-            desc: (idx.desc !== -1 && r[idx.desc]) ? r[idx.desc] : "",
-            playlist: (idx.playlist !== -1 && r[idx.playlist]) ? r[idx.playlist] : ""
-          }));
+        const getVal = (row, colIdx) => {
+          if (colIdx === -1 || !row.c || !row.c[colIdx] || row.c[colIdx].v === null) return "";
+          return String(row.c[colIdx].v).trim();
+        };
 
-        if (SEASONS_DATA.length === 0) throw new Error("Список сезонов пуст");
+        const loaded = [];
+        for (let i = startRow; i < rows.length; i++) {
+          const sName = getVal(rows[i], idx.season);
+          if (!sName) continue;
+          loaded.push({
+            era: getVal(rows[i], idx.era) || "Другое",
+            year: getVal(rows[i], idx.year),
+            season: sName,
+            cover: getVal(rows[i], idx.cover) || "https://placehold.co/640x360/2688eb/ffffff?text=Power+Rangers",
+            desc: getVal(rows[i], idx.desc),
+            playlist: getVal(rows[i], idx.playlist)
+          });
+        }
 
-        initUI();
+        if (loaded.length > 0) {
+          SEASONS_DATA = loaded;
+          statusMsg.style.display = "none";
+          renderEras();
+          renderSeasons();
+        }
       } catch (err) {
-        clearTimeout(timeoutId);
-        console.error("Ошибка загрузки таблицы:", err);
-        SEASONS_DATA = FALLBACK_DATA;
-        statusMsg.textContent = "Ошибка загрузки таблицы (" + err.message + "). Показана резервная копия.";
-        renderEras();
-        renderSeasons();
+        console.warn("Ошибка разбора таблицы:", err);
       }
-    }
+    };
 
-    function initUI() {
-      statusMsg.style.display = "none";
-      renderEras();
-      renderSeasons();
+    function loadViaJsonp() {
+      const script = document.createElement("script");
+      script.src = `https://docs.google.com/spreadsheets/d/e/${SHEET_ID}/gviz/tq?tqx=out:json&gid=${SHEET_GID}&_=${Date.now()}`;
+      script.onerror = () => {
+        console.warn("Не удалось подключиться к Google Таблице, используются локальные данные.");
+      };
+      document.body.appendChild(script);
     }
 
     function renderEras() {
@@ -564,7 +524,7 @@
       renderSeasons();
     });
 
-    loadCatalog();
+    loadViaJsonp();
   </script>
 </body>
 </html>
