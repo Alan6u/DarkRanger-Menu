@@ -173,7 +173,7 @@
     .modal {
       background: var(--bg-card);
       width: 100%;
-      max-width: 680px;
+      max-width: 720px;
       max-height: 85vh;
       border-radius: 16px 16px 0 0;
       display: flex;
@@ -182,9 +182,9 @@
       animation: slideUp 0.2s ease-out;
     }
 
-    @media (min-width: 680px) {
+    @media (min-width: 720px) {
       .modal-overlay { align-items: center; }
-      .modal { border-radius: 16px; max-height: 80vh; }
+      .modal { border-radius: 16px; max-height: 82vh; }
     }
 
     @keyframes slideUp {
@@ -224,7 +224,7 @@
     .season-desc {
       font-size: 13px;
       color: var(--text-sec);
-      margin-bottom: 14px;
+      margin-bottom: 12px;
       line-height: 1.4;
     }
 
@@ -239,23 +239,36 @@
       border-radius: 8px;
       font-weight: 600;
       font-size: 14px;
-      margin-bottom: 14px;
+      margin-bottom: 12px;
     }
 
-    .api-notice {
-      font-size: 12px;
-      color: #d9381e;
-      background: var(--btn-ep-bg);
-      padding: 10px 12px;
-      border-radius: 8px;
+    .dub-filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
       margin-bottom: 12px;
-      line-height: 1.4;
-      display: none;
+    }
+
+    .dub-btn {
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--btn-ep-bg);
+      color: var(--text-main);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .dub-btn.active {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
     }
 
     .episodes-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
       gap: 8px;
     }
 
@@ -275,15 +288,16 @@
     }
 
     .ep-num {
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 700;
       color: var(--accent);
-      margin-bottom: 2px;
+      margin-bottom: 3px;
     }
 
     .ep-name {
       font-size: 12px;
       color: var(--text-main);
+      line-height: 1.3;
       display: -webkit-box;
       -webkit-line-clamp: 2;
       -webkit-box-orient: vertical;
@@ -309,7 +323,7 @@
       <div class="modal-content">
         <div class="season-desc" id="modalDesc"></div>
         <a href="#" target="_blank" class="playlist-btn" id="modalPlaylistBtn" style="display:none;">▶ Смотреть весь плейлист сезона</a>
-        <div class="api-notice" id="apiNotice"></div>
+        <div class="dub-filters" id="dubFilters"></div>
         <div class="episodes-grid" id="episodesGrid"></div>
       </div>
     </div>
@@ -317,8 +331,8 @@
 
   <script>
     const SHEET_ID = "2PACX-1vR7OlIE4T9yg-ik_wTazqxt3OjngCNNnwS9HuN10kIrFC3rRXr-6UzT4yubpQKqlEmsfZdbTm4oT_1h";
-    const SHEET_GID = "0";
-    const VK_API_VERSION = "5.199";
+    const SEASONS_GID = "0";
+    const EPISODES_GID = "2018604655";
 
     const FALLBACK_DATA = [
       {
@@ -327,8 +341,7 @@
         season: "1 сезон: Могучие Рейнджеры",
         cover: "https://sun9-61.vkuserphoto.ru/c856/u96342809/107272729/m_4f707db3.jpg",
         desc: "Первый сезон легендарного сериала. 60 серий. Озвучка + Субтитры.",
-        playlist: "https://vkvideo.ru/playlist/-1230960_44971289",
-        token: ""
+        playlist: "https://vkvideo.ru/playlist/-1230960_44971289"
       }
     ];
 
@@ -349,11 +362,11 @@
     } catch (e) {}
 
     let SEASONS_DATA = FALLBACK_DATA;
-    let GLOBAL_VK_TOKEN = "";
-    let isSheetLoaded = false;
+    let EPISODES_BY_SEASON = {};
     let currentEra = "Все";
     let searchQuery = "";
-    const playlistCache = {};
+    let activeSeasonEpisodes = [];
+    let currentDubFilter = "Все";
 
     const erasContainer = document.getElementById("erasContainer");
     const seasonsGrid = document.getElementById("seasonsGrid");
@@ -362,79 +375,124 @@
     renderEras();
     renderSeasons();
 
-    window.google = window.google || {};
-    window.google.visualization = window.google.visualization || {};
-    window.google.visualization.Query = window.google.visualization.Query || {};
-    window.google.visualization.Query.setResponse = function(response) {
-      try {
-        if (!response || response.status === "error" || !response.table) return;
-        const cols = response.table.cols.map(c => (c.label || "").trim().toLowerCase());
-        const rows = response.table.rows || [];
+    function fetchSheetJsonp(gid) {
+      return new Promise((resolve, reject) => {
+        const cbName = "gvizCb_" + gid + "_" + Math.random().toString(36).substring(2, 8);
+        window.google = window.google || {};
+        window.google.visualization = window.google.visualization || {};
+        window.google.visualization.Query = window.google.visualization.Query || {};
 
-        const idx = {
-          era: cols.indexOf("era"),
-          year: cols.indexOf("year"),
-          season: cols.indexOf("season"),
-          cover: cols.indexOf("cover"),
-          desc: cols.indexOf("desc"),
-          playlist: cols.indexOf("playlist"),
-          token: cols.indexOf("token")
+        const origSetResponse = window.google.visualization.Query.setResponse;
+        window[cbName] = function(response) {
+          delete window[cbName];
+          resolve(response);
         };
 
-        let startRow = 0;
-        if (idx.season === -1 && rows.length > 0) {
-          const firstRowLabels = rows[0].c.map(cell => (cell && cell.v ? String(cell.v) : "").trim().toLowerCase());
-          idx.era = firstRowLabels.indexOf("era");
-          idx.year = firstRowLabels.indexOf("year");
-          idx.season = firstRowLabels.indexOf("season");
-          idx.cover = firstRowLabels.indexOf("cover");
-          idx.desc = firstRowLabels.indexOf("desc");
-          idx.playlist = firstRowLabels.indexOf("playlist");
-          idx.token = firstRowLabels.indexOf("token");
-          startRow = 1;
-        }
-
-        const getVal = (row, colIdx) => {
-          if (colIdx === -1 || !row.c || !row.c[colIdx] || row.c[colIdx].v === null) return "";
-          return String(row.c[colIdx].v).trim();
+        const script = document.createElement("script");
+        script.src = `https://docs.google.com/spreadsheets/d/e/${SHEET_ID}/gviz/tq?tqx=out:json;responseHandler:${cbName}&gid=${gid}&_=${Date.now()}`;
+        script.onerror = () => {
+          delete window[cbName];
+          reject(new Error("Ошибка сети при загрузке листа " + gid));
         };
+        document.body.appendChild(script);
+      });
+    }
 
-        const loaded = [];
-        for (let i = startRow; i < rows.length; i++) {
-          const rowToken = getVal(rows[i], idx.token);
-          if (rowToken && !GLOBAL_VK_TOKEN) {
-            GLOBAL_VK_TOKEN = rowToken;
-          }
+    function parseGvizTable(response) {
+      if (!response || response.status === "error" || !response.table) return [];
+      const cols = response.table.cols.map(c => (c.label || "").trim().toLowerCase());
+      const rows = response.table.rows || [];
 
-          const sName = getVal(rows[i], idx.season);
-          if (!sName) continue;
+      const hasLabels = cols.some(c => c.length > 0);
+      let headers = cols;
+      let startRow = 0;
 
-          loaded.push({
-            era: getVal(rows[i], idx.era) || "Другое",
-            year: getVal(rows[i], idx.year),
-            season: sName,
-            cover: getVal(rows[i], idx.cover) || "https://placehold.co/640x360/2688eb/ffffff?text=Power+Rangers",
-            desc: getVal(rows[i], idx.desc),
-            playlist: getVal(rows[i], idx.playlist),
-            token: rowToken
-          });
-        }
-
-        if (loaded.length > 0) {
-          SEASONS_DATA = loaded;
-          isSheetLoaded = true;
-          renderEras();
-          renderSeasons();
-        }
-      } catch (err) {
-        console.warn("Ошибка разбора таблицы:", err);
+      if (!hasLabels && rows.length > 0 && rows[0].c) {
+        headers = rows[0].c.map(cell => (cell && cell.v !== null ? String(cell.v) : "").trim().toLowerCase());
+        startRow = 1;
       }
-    };
 
-    function loadViaJsonp() {
-      const script = document.createElement("script");
-      script.src = `https://docs.google.com/spreadsheets/d/e/${SHEET_ID}/gviz/tq?tqx=out:json&gid=${SHEET_GID}&_=${Date.now()}`;
-      document.body.appendChild(script);
+      const result = [];
+      for (let i = startRow; i < rows.length; i++) {
+        if (!rows[i].c) continue;
+        const obj = {};
+        headers.forEach((h, idx) => {
+          const cell = rows[i].c[idx];
+          obj[h] = (cell && cell.v !== null) ? String(cell.v).trim() : "";
+        });
+        obj._raw = rows[i].c.map(cell => (cell && cell.v !== null) ? String(cell.v).trim() : "");
+        result.push(obj);
+      }
+      return result;
+    }
+
+    // Очистка мусорных строк из выгрузки браузера (таймкоды 21:24, ссылки на FAQ, дубли URL)
+    function cleanEpisodeRows(rawRows) {
+      const seenUrls = new Set();
+      const cleaned = [];
+      const timecodeRegex = /^\d{1,2}:\d{2}(:\d{2})?$/;
+
+      for (const r of rawRows) {
+        const seasonName = (r.season || r._raw[0] || "").trim();
+        const title = (r.title || r._raw[1] || "").trim();
+        const url = (r.url || r._raw[2] || "").trim();
+
+        if (!seasonName || !title || !url) continue;
+        if (seasonName.toLowerCase() === "season") continue;
+        if (!url.includes("/video-") && !url.includes("/video")) continue;
+        if (url.includes("video_faq") || url.includes("landings")) continue;
+        if (timecodeRegex.test(title)) continue;
+        if (seenUrls.has(url)) continue;
+
+        seenUrls.add(url);
+        cleaned.push({ season: seasonName, title, url });
+      }
+      return cleaned;
+    }
+
+    async function loadAllData() {
+      try {
+        const [seasonsRes, episodesRes] = await Promise.all([
+          fetchSheetJsonp(SEASONS_GID),
+          fetchSheetJsonp(EPISODES_GID)
+        ]);
+
+        const seasonRows = parseGvizTable(seasonsRes);
+        const loadedSeasons = seasonRows
+          .filter(r => r.season && r.season.toLowerCase() !== "season")
+          .map(r => ({
+            era: r.era || "Другое",
+            year: r.year || "",
+            season: r.season,
+            cover: r.cover || "https://placehold.co/640x360/2688eb/ffffff?text=Power+Rangers",
+            desc: r.desc || "",
+            playlist: r.playlist || ""
+          }));
+
+        if (loadedSeasons.length > 0) {
+          SEASONS_DATA = loadedSeasons;
+        }
+
+        const rawEpRows = parseGvizTable(episodesRes);
+        const cleanEps = cleanEpisodeRows(rawEpRows);
+
+        const grouped = {};
+        for (const ep of cleanEps) {
+          if (!grouped[ep.season]) grouped[ep.season] = [];
+          grouped[ep.season].push(ep);
+        }
+
+        // Разворачиваем порядок (в плейлисте ВК серии идут от 60 к 1)
+        for (const sKey in grouped) {
+          grouped[sKey].reverse();
+        }
+        EPISODES_BY_SEASON = grouped;
+
+        renderEras();
+        renderSeasons();
+      } catch (err) {
+        console.warn("Ошибка загрузки таблиц:", err);
+      }
     }
 
     function renderEras() {
@@ -466,7 +524,8 @@
       });
 
       seasonsGrid.innerHTML = filtered.map((s) => {
-        const count = extractEpisodeCount(s.desc);
+        const eps = EPISODES_BY_SEASON[s.season];
+        const count = eps ? eps.length : extractEpisodeCount(s.desc);
         const realIndex = SEASONS_DATA.indexOf(s);
         return `
           <div class="card" onclick="openSeason(${realIndex})">
@@ -476,56 +535,88 @@
                 <div class="card-year">${s.year} • ${s.era}</div>
                 <div class="card-title">${s.season}</div>
               </div>
-              <div class="card-meta">${count > 0 ? 'Серий: ' + count : 'Открыть плейлист'}</div>
+              <div class="card-meta">${eps ? 'Видео в базе: ' + eps.length : (count > 0 ? 'Серий: ' + count : 'Открыть плейлист')}</div>
             </div>
           </div>
         `;
       }).join("");
     }
 
-    function parsePlaylistIds(url) {
-      if (!url) return null;
-      const match = url.match(/playlist\/(-?\d+)_(\d+)/);
-      if (!match) return null;
-      return { owner_id: match[1], album_id: match[2] };
+    function detectDubTag(title) {
+      const t = title.toLowerCase();
+      if (t.includes("двадва") || t.includes("2x2") || t.includes("2х2")) return "2x2 (двадва)";
+      if (t.includes("рен")) return "Рен-ТВ";
+      if (t.includes("иванов")) return "Иванов";
+      if (t.includes("саб") || t.includes("sub")) return "Субтитры";
+      if (t.includes("оригинал") || t.includes("eng") || t.includes("анг")) return "Оригинал (ENG)";
+      if (t.includes("люб")) return "Любительский";
+      return "Спешлы / Прочее";
     }
 
-    function fetchVKPlaylistVideos(ownerId, albumId, token) {
-      const cacheKey = `${ownerId}_${albumId}`;
-      if (playlistCache[cacheKey]) return Promise.resolve(playlistCache[cacheKey]);
-
-      return new Promise((resolve, reject) => {
-        const cbName = "vkCb_" + Math.random().toString(36).substring(2, 9);
-        const script = document.createElement("script");
-
-        window[cbName] = function(data) {
-          delete window[cbName];
-          if (script.parentNode) script.parentNode.removeChild(script);
-          if (data && data.response && data.response.items) {
-            playlistCache[cacheKey] = data.response.items;
-            resolve(data.response.items);
-          } else {
-            const errCode = (data && data.error && data.error.error_code) ? `[Код ${data.error.error_code}] ` : "";
-            const errMsg = (data && data.error && data.error.error_msg) ? data.error.error_msg : "Нет доступа к плейлисту";
-            reject(new Error(errCode + errMsg));
-          }
+    function formatEpisodeButton(ep) {
+      // Если название вида "60 (двадва)" или "1 (Рен)"
+      const shortMatch = ep.title.match(/^(\d+)\s*\(([^)]+)\)/);
+      if (shortMatch) {
+        return {
+          top: `Серия ${shortMatch[1].padStart(2, '0')}`,
+          bottom: shortMatch[2]
         };
-
-        script.onerror = () => {
-          delete window[cbName];
-          if (script.parentNode) script.parentNode.removeChild(script);
-          reject(new Error("Ошибка сети при запросе к api.vk.com"));
+      }
+      // Если название вида "Могучие Морфины..., сезон 1, эпизод 60, 576p (оригинал)"
+      const fullMatch = ep.title.match(/эпизод\s*(\d+)/i);
+      if (fullMatch) {
+        return {
+          top: `Серия ${fullMatch[1].padStart(2, '0')}`,
+          bottom: ep.title.includes("оригинал") ? "Оригинал (576p)" : ep.title
         };
+      }
+      return {
+        top: "Спешл / Бонус",
+        bottom: ep.title
+      };
+    }
 
-        script.src = `https://api.vk.com/method/video.get?owner_id=${ownerId}&album_id=${albumId}&count=200&access_token=${token}&v=${VK_API_VERSION}&callback=${cbName}`;
-        document.body.appendChild(script);
-      });
+    function renderDubFilters() {
+      const dubFilters = document.getElementById("dubFilters");
+      if (!activeSeasonEpisodes || activeSeasonEpisodes.length === 0) {
+        dubFilters.innerHTML = "";
+        return;
+      }
+      const tags = ["Все", ...new Set(activeSeasonEpisodes.map(ep => detectDubTag(ep.title)))];
+      dubFilters.innerHTML = tags.map(tag => `
+        <button class="dub-btn ${tag === currentDubFilter ? 'active' : ''}" onclick="selectDubFilter('${tag}')">
+          ${tag}
+        </button>
+      `).join("");
+    }
+
+    function selectDubFilter(tag) {
+      currentDubFilter = tag;
+      renderDubFilters();
+      renderModalEpisodes();
+    }
+
+    function renderModalEpisodes() {
+      const episodesGrid = document.getElementById("episodesGrid");
+      const list = currentDubFilter === "Все"
+        ? activeSeasonEpisodes
+        : activeSeasonEpisodes.filter(ep => detectDubTag(ep.title) === currentDubFilter);
+
+      episodesGrid.innerHTML = list.map(ep => {
+        const formatted = formatEpisodeButton(ep);
+        return `
+          <a href="${ep.url}" target="_blank" class="ep-btn">
+            <span class="ep-num">${formatted.top}</span>
+            <span class="ep-name">${formatted.bottom}</span>
+          </a>
+        `;
+      }).join("");
     }
 
     const modalOverlay = document.getElementById("modalOverlay");
     const closeModal = document.getElementById("closeModal");
 
-    async function openSeason(index) {
+    function openSeason(index) {
       const s = SEASONS_DATA[index];
       if (!s) return;
 
@@ -533,11 +624,8 @@
       document.getElementById("modalDesc").textContent = s.desc;
 
       const plBtn = document.getElementById("modalPlaylistBtn");
+      const dubFilters = document.getElementById("dubFilters");
       const episodesGrid = document.getElementById("episodesGrid");
-      const apiNotice = document.getElementById("apiNotice");
-
-      apiNotice.style.display = "none";
-      apiNotice.textContent = "";
 
       if (s.playlist) {
         plBtn.href = s.playlist;
@@ -546,52 +634,34 @@
         plBtn.style.display = "none";
       }
 
-      episodesGrid.innerHTML = "";
-      modalOverlay.classList.add("open");
-
-      const ids = parsePlaylistIds(s.playlist);
-      const activeToken = s.token || GLOBAL_VK_TOKEN;
-
-      if (!activeToken) {
-        apiNotice.style.display = "block";
-        apiNotice.textContent = isSheetLoaded
-          ? "В таблице не найден токен в столбце token."
-          : "Таблица Google ещё не загрузилась (используется кэш). Попробуйте открыть сезон через пару секунд.";
-      } else if (ids) {
-        episodesGrid.innerHTML = `<div style="grid-column: 1/-1; text-align:center; color:var(--text-sec); padding:12px;">Загрузка списка видео из плейлиста ВК...</div>`;
-        try {
-          const videos = await fetchVKPlaylistVideos(ids.owner_id, ids.album_id, activeToken);
-          const orderedVideos = [...videos].reverse();
-          episodesGrid.innerHTML = orderedVideos.map((v, idx) => {
-            const videoUrl = `https://vkvideo.ru/video${v.owner_id}_${v.id}`;
-            return `
-              <a href="${videoUrl}" target="_blank" class="ep-btn">
-                <span class="ep-num">#${String(idx + 1).padStart(2, '0')}</span>
-                <span class="ep-name">${v.title}</span>
+      const seasonEps = EPISODES_BY_SEASON[s.season];
+      if (seasonEps && seasonEps.length > 0) {
+        activeSeasonEpisodes = seasonEps;
+        currentDubFilter = "Все";
+        renderDubFilters();
+        renderModalEpisodes();
+      } else {
+        activeSeasonEpisodes = [];
+        dubFilters.innerHTML = "";
+        const count = extractEpisodeCount(s.desc);
+        if (count > 0 && s.playlist) {
+          let buttonsHtml = "";
+          for (let i = 1; i <= count; i++) {
+            const numStr = String(i).padStart(2, '0');
+            buttonsHtml += `
+              <a href="${s.playlist}" target="_blank" class="ep-btn">
+                <span class="ep-num">Серия ${numStr}</span>
+                <span class="ep-name">Смотреть в плейлисте</span>
               </a>
             `;
-          }).join("");
-          return;
-        } catch (err) {
-          apiNotice.style.display = "block";
-          apiNotice.textContent = "VK API ответил ошибкой: " + err.message;
+          }
+          episodesGrid.innerHTML = buttonsHtml;
+        } else {
+          episodesGrid.innerHTML = "";
         }
       }
 
-      const count = extractEpisodeCount(s.desc);
-      if (count > 0 && s.playlist) {
-        let buttonsHtml = "";
-        for (let i = 1; i <= count; i++) {
-          const numStr = String(i).padStart(2, '0');
-          buttonsHtml += `
-            <a href="${s.playlist}" target="_blank" class="ep-btn">
-              <span class="ep-num">Серия ${numStr}</span>
-              <span class="ep-name">Смотреть в плейлисте</span>
-            </a>
-          `;
-        }
-        episodesGrid.innerHTML = buttonsHtml;
-      }
+      modalOverlay.classList.add("open");
     }
 
     closeModal.onclick = () => modalOverlay.classList.remove("open");
@@ -604,7 +674,7 @@
       renderSeasons();
     });
 
-    loadViaJsonp();
+    loadAllData();
   </script>
 </body>
 </html>
