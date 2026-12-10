@@ -98,16 +98,27 @@
       color: #ffffff;
     }
 
-    .status-bar {
+    .debug-box {
       max-width: 960px;
-      margin: 10px auto 0;
-      padding: 10px 14px;
-      font-size: 13px;
-      color: #d9381e;
+      margin: 12px auto 0;
+      padding: 12px 14px;
+      font-size: 12px;
+      font-family: monospace;
+      color: var(--text-main);
       background: var(--bg-card);
-      border: 1px solid #d9381e;
+      border: 1px solid var(--border);
       border-radius: 8px;
-      display: none;
+      white-space: pre-wrap;
+      line-height: 1.5;
+    }
+
+    .debug-box.error {
+      border-color: #d9381e;
+      color: #d9381e;
+    }
+
+    .debug-box.ok {
+      border-color: #2e7d32;
     }
 
     .grid {
@@ -324,7 +335,9 @@
     <div class="eras" id="erasContainer"></div>
   </div>
 
-  <div class="status-bar" id="statusBar"></div>
+  <!-- Журнал состояния загрузки (видно сразу при открытии) -->
+  <div class="debug-box" id="debugBox">1. HTML загружен. Ожидание запуска скрипта...</div>
+
   <div class="grid" id="seasonsGrid"></div>
 
   <div class="modal-overlay" id="modalOverlay">
@@ -343,19 +356,25 @@
   </div>
 
   <script>
-    var statusBar = document.getElementById("statusBar");
-    function showError(msg) {
-      statusBar.style.display = "block";
-      statusBar.textContent = msg;
+    var debugBox = document.getElementById("debugBox");
+    var logs = ["1. HTML загружен. Скрипт запущен (версия отладки v2)."];
+    function logStatus(msg, isError) {
+      logs.push(msg);
+      debugBox.textContent = logs.join("\n");
+      if (isError) {
+        debugBox.classList.add("error");
+      }
     }
+    debugBox.textContent = logs.join("\n");
 
-    window.onerror = function(msg, url, line) {
-      showError("Ошибка скрипта (строка " + line + "): " + msg);
+    window.onerror = function(msg, url, line, col, err) {
+      logStatus("ОШИБКА JS на строке " + line + ":" + col + " -> " + msg, true);
     };
 
     try {
       if (window.vkBridge) {
         vkBridge.send("VKWebAppInit");
+        logStatus("2. VK Bridge инициализирован.");
         vkBridge.subscribe(function(e) {
           if (e.detail && e.detail.type === "VKWebAppUpdateConfig") {
             var scheme = e.detail.data.scheme;
@@ -366,8 +385,12 @@
             }
           }
         });
+      } else {
+        logStatus("2. Открыто вне ВК (VK Bridge не найден — это нормально для GitHub Pages).");
       }
-    } catch (e) {}
+    } catch (e) {
+      logStatus("2. Ошибка VK Bridge: " + e.message, true);
+    }
 
     var SEASONS_DATA = [];
     var EPISODES_BY_SEASON = {};
@@ -394,9 +417,7 @@
       var cur = "";
       var inQuotes = false;
 
-      var firstLine = text.split(/
-?
-/)[0] || "";
+      var firstLine = text.split(/\r?\n/)[0] || "";
       var delimiter = (firstLine.split(";").length > firstLine.split(",").length) ? ";" : ",";
 
       for (var i = 0; i < text.length; i++) {
@@ -418,17 +439,13 @@
           } else if (ch === delimiter) {
             row.push(cur.trim());
             cur = "";
-          } else if (ch === "
-" && next === "
-") {
+          } else if (ch === "\r" && next === "\n") {
             row.push(cur.trim());
             rows.push(row);
             row = [];
             cur = "";
             i++;
-          } else if (ch === "
-" || ch === "
-") {
+          } else if (ch === "\n" || ch === "\r") {
             row.push(cur.trim());
             rows.push(row);
             row = [];
@@ -446,13 +463,17 @@
     }
 
     function loadLocalCsv(filename) {
-      return fetch("./" + filename + "?v=" + Date.now()).then(function(res) {
+      var url = "./" + filename + "?v=" + Date.now();
+      logStatus("Запрос файла: " + filename + " ...");
+      return fetch(url).then(function(res) {
         if (!res.ok) {
-          throw new Error("Не найден файл " + filename + " (ошибка " + res.status + "). Проверьте, загружен ли он в репозиторий.");
+          throw new Error("Файл " + filename + " не найден по пути " + res.url + " (HTTP " + res.status + ")");
         }
         return res.text();
       }).then(function(text) {
-        return parseCSV(text);
+        var rows = parseCSV(text);
+        logStatus("Файл " + filename + " загружен успешно: найдено строк = " + rows.length + " (колонки 1-й строки: " + (rows[0] ? rows[0].join(" | ") : "пусто") + ")");
+        return rows;
       });
     }
 
@@ -463,7 +484,7 @@
       var colTitle = 1;
       var colUrl = 2;
 
-      var first = rows[0].map(function(c) { return c.replace(/^﻿/, "").toLowerCase(); });
+      var first = rows[0].map(function(c) { return c.replace(/^\uFEFF/, "").toLowerCase(); });
       if (first.indexOf("season") !== -1 || first.indexOf("title") !== -1 || first.indexOf("url") !== -1) {
         if (first.indexOf("season") !== -1) colSeason = first.indexOf("season");
         if (first.indexOf("title") !== -1) colTitle = first.indexOf("title");
@@ -677,13 +698,16 @@
     function init() {
       Promise.all([
         loadLocalCsv("seasons.csv"),
-        loadLocalCsv("episodes.csv").catch(function() { return []; })
+        loadLocalCsv("episodes.csv").catch(function(err) {
+          logStatus("Предупреждение по episodes.csv: " + err.message, false);
+          return [];
+        })
       ]).then(function(results) {
         var seasonRows = results[0];
         var episodeRows = results[1];
 
         if (seasonRows.length > 1) {
-          var headers = seasonRows[0].map(function(h) { return h.replace(/^﻿/, "").toLowerCase(); });
+          var headers = seasonRows[0].map(function(h) { return h.replace(/^\uFEFF/, "").toLowerCase(); });
           var idx = {
             era: headers.indexOf("era"),
             year: headers.indexOf("year"),
@@ -707,11 +731,14 @@
             });
         }
 
+        logStatus("Распознано сезонов: " + SEASONS_DATA.length);
         if (SEASONS_DATA.length === 0) {
-          showError("Файл seasons.csv прочитан, но в нём не найдены сезоны (проверьте заголовки era, year, season, cover, desc, playlist).");
+          logStatus("ОШИБКА: колонка 'season' не найдена в seasons.csv!", true);
         }
 
         var cleanEps = parseEpisodes(episodeRows);
+        logStatus("Распознано серий из episodes.csv: " + cleanEps.length);
+
         var grouped = {};
         for (var i = 0; i < cleanEps.length; i++) {
           var ep = cleanEps[i];
@@ -726,8 +753,12 @@
 
         renderEras();
         renderSeasons();
+        if (SEASONS_DATA.length > 0) {
+          debugBox.classList.add("ok");
+          logStatus("ГОТОВО: интерфейс отрисован.");
+        }
       }).catch(function(err) {
-        showError(err.message);
+        logStatus("КРИТИЧЕСКАЯ ОШИБКА: " + err.message, true);
       });
     }
 
