@@ -244,17 +244,18 @@
 
     .api-notice {
       font-size: 12px;
-      color: var(--text-sec);
+      color: #d9381e;
       background: var(--btn-ep-bg);
-      padding: 8px 10px;
+      padding: 10px 12px;
       border-radius: 8px;
       margin-bottom: 12px;
+      line-height: 1.4;
       display: none;
     }
 
     .episodes-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(135px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
       gap: 8px;
     }
 
@@ -326,7 +327,8 @@
         season: "1 сезон: Могучие Рейнджеры",
         cover: "https://sun9-61.vkuserphoto.ru/c856/u96342809/107272729/m_4f707db3.jpg",
         desc: "Первый сезон легендарного сериала. 60 серий. Озвучка + Субтитры.",
-        playlist: "https://vkvideo.ru/playlist/-1230960_44971289"
+        playlist: "https://vkvideo.ru/playlist/-1230960_44971289",
+        token: ""
       }
     ];
 
@@ -348,6 +350,7 @@
 
     let SEASONS_DATA = FALLBACK_DATA;
     let GLOBAL_VK_TOKEN = "";
+    let isSheetLoaded = false;
     let currentEra = "Все";
     let searchQuery = "";
     const playlistCache = {};
@@ -419,6 +422,7 @@
 
         if (loaded.length > 0) {
           SEASONS_DATA = loaded;
+          isSheetLoaded = true;
           renderEras();
           renderSeasons();
         }
@@ -501,15 +505,16 @@
             playlistCache[cacheKey] = data.response.items;
             resolve(data.response.items);
           } else {
+            const errCode = (data && data.error && data.error.error_code) ? `[Код ${data.error.error_code}] ` : "";
             const errMsg = (data && data.error && data.error.error_msg) ? data.error.error_msg : "Нет доступа к плейлисту";
-            reject(new Error(errMsg));
+            reject(new Error(errCode + errMsg));
           }
         };
 
         script.onerror = () => {
           delete window[cbName];
           if (script.parentNode) script.parentNode.removeChild(script);
-          reject(new Error("Ошибка сети VK API"));
+          reject(new Error("Ошибка сети при запросе к api.vk.com"));
         };
 
         script.src = `https://api.vk.com/method/video.get?owner_id=${ownerId}&album_id=${albumId}&count=200&access_token=${token}&v=${VK_API_VERSION}&callback=${cbName}`;
@@ -547,11 +552,15 @@
       const ids = parsePlaylistIds(s.playlist);
       const activeToken = s.token || GLOBAL_VK_TOKEN;
 
-      if (activeToken && ids) {
+      if (!activeToken) {
+        apiNotice.style.display = "block";
+        apiNotice.textContent = isSheetLoaded
+          ? "В таблице не найден токен в столбце token."
+          : "Таблица Google ещё не загрузилась (используется кэш). Попробуйте открыть сезон через пару секунд.";
+      } else if (ids) {
         episodesGrid.innerHTML = `<div style="grid-column: 1/-1; text-align:center; color:var(--text-sec); padding:12px;">Загрузка списка видео из плейлиста ВК...</div>`;
         try {
           const videos = await fetchVKPlaylistVideos(ids.owner_id, ids.album_id, activeToken);
-          // ВК отдаёт плейлист от последнего добавленного к первому, разворачиваем в хронологический порядок
           const orderedVideos = [...videos].reverse();
           episodesGrid.innerHTML = orderedVideos.map((v, idx) => {
             const videoUrl = `https://vkvideo.ru/video${v.owner_id}_${v.id}`;
@@ -565,11 +574,10 @@
           return;
         } catch (err) {
           apiNotice.style.display = "block";
-          apiNotice.textContent = "VK API: " + err.message + " (показаны кнопки плейлиста)";
+          apiNotice.textContent = "VK API ответил ошибкой: " + err.message;
         }
       }
 
-      // Резервный режим: генерация кнопок по числу серий из описания
       const count = extractEpisodeCount(s.desc);
       if (count > 0 && s.playlist) {
         let buttonsHtml = "";
