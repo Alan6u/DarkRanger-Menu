@@ -101,10 +101,11 @@
     .status-bar {
       max-width: 960px;
       margin: 10px auto 0;
-      padding: 8px 14px;
-      font-size: 12px;
+      padding: 10px 14px;
+      font-size: 13px;
       color: #d9381e;
       background: var(--bg-card);
+      border: 1px solid #d9381e;
       border-radius: 8px;
       display: none;
     }
@@ -342,6 +343,16 @@
   </div>
 
   <script>
+    var statusBar = document.getElementById("statusBar");
+    function showError(msg) {
+      statusBar.style.display = "block";
+      statusBar.textContent = msg;
+    }
+
+    window.onerror = function(msg, url, line) {
+      showError("Ошибка скрипта (строка " + line + "): " + msg);
+    };
+
     try {
       if (window.vkBridge) {
         vkBridge.send("VKWebAppInit");
@@ -368,12 +379,6 @@
     var erasContainer = document.getElementById("erasContainer");
     var seasonsGrid = document.getElementById("seasonsGrid");
     var searchInput = document.getElementById("searchInput");
-    var statusBar = document.getElementById("statusBar");
-
-    window.onerror = function(msg, url, line) {
-      statusBar.style.display = "block";
-      statusBar.textContent = "Ошибка скрипта (строка " + line + "): " + msg;
-    };
 
     function escapeHtml(str) {
       return String(str)
@@ -381,10 +386,6 @@
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;");
-    }
-
-    function escapeAttr(str) {
-      return String(str).replace(/'/g, "\'").replace(/"/g, "&quot;");
     }
 
     function parseCSV(text) {
@@ -447,7 +448,7 @@
     function loadLocalCsv(filename) {
       return fetch("./" + filename + "?v=" + Date.now()).then(function(res) {
         if (!res.ok) {
-          throw new Error("Файл " + filename + " не найден (HTTP " + res.status + "). Проверьте точное имя файла в репозитории.");
+          throw new Error("Не найден файл " + filename + " (ошибка " + res.status + "). Проверьте, загружен ли он в репозиторий.");
         }
         return res.text();
       }).then(function(text) {
@@ -492,17 +493,18 @@
           eras.push(e);
         }
       }
-      erasContainer.innerHTML = eras.map(function(era) {
-        return '<button class="era-btn ' + (era === currentEra ? "active" : "") + '" onclick="selectEra('' + escapeAttr(era) + '')">' +
-          escapeHtml(era) +
-        '</button>';
-      }).join("");
-    }
-
-    function selectEra(era) {
-      currentEra = era;
-      renderEras();
-      renderSeasons();
+      erasContainer.innerHTML = "";
+      eras.forEach(function(era) {
+        var btn = document.createElement("button");
+        btn.className = "era-btn" + (era === currentEra ? " active" : "");
+        btn.textContent = era;
+        btn.onclick = function() {
+          currentEra = era;
+          renderEras();
+          renderSeasons();
+        };
+        erasContainer.appendChild(btn);
+      });
     }
 
     function extractEpisodeCount(desc) {
@@ -520,23 +522,26 @@
         return matchEra && (matchSeason || matchEpisode);
       });
 
-      seasonsGrid.innerHTML = filtered.map(function(s) {
+      seasonsGrid.innerHTML = "";
+      filtered.forEach(function(s) {
         var eps = EPISODES_BY_SEASON[s.season];
         var count = eps ? eps.length : extractEpisodeCount(s.desc);
         var realIndex = SEASONS_DATA.indexOf(s);
-        return (
-          '<div class="card" onclick="openSeason(' + realIndex + ')">' +
-            '<img class="card-cover" src="' + escapeHtml(s.cover) + '" alt="' + escapeHtml(s.season) + '" loading="lazy" />' +
-            '<div class="card-body">' +
-              '<div>' +
-                '<div class="card-year">' + escapeHtml(s.year) + ' • ' + escapeHtml(s.era) + '</div>' +
-                '<div class="card-title">' + escapeHtml(s.season) + '</div>' +
-              '</div>' +
-              '<div class="card-meta">' + (eps ? "Видео в базе: " + eps.length : (count > 0 ? "Серий: " + count : "Открыть плейлист")) + '</div>' +
+
+        var card = document.createElement("div");
+        card.className = "card";
+        card.onclick = function() { openSeason(realIndex); };
+        card.innerHTML =
+          '<img class="card-cover" src="' + escapeHtml(s.cover) + '" alt="' + escapeHtml(s.season) + '" loading="lazy" />' +
+          '<div class="card-body">' +
+            '<div>' +
+              '<div class="card-year">' + escapeHtml(s.year) + ' • ' + escapeHtml(s.era) + '</div>' +
+              '<div class="card-title">' + escapeHtml(s.season) + '</div>' +
             '</div>' +
-          '</div>'
-        );
-      }).join("");
+            '<div class="card-meta">' + (eps ? "Видео в базе: " + eps.length : (count > 0 ? "Серий: " + count : "Открыть плейлист")) + '</div>' +
+          '</div>';
+        seasonsGrid.appendChild(card);
+      });
     }
 
     function detectDubTag(title) {
@@ -554,31 +559,21 @@
       var shortMatch = ep.title.match(/^(\d+)\s*\(([^)]+)\)/);
       if (shortMatch) {
         var num1 = shortMatch[1].length < 2 ? "0" + shortMatch[1] : shortMatch[1];
-        return {
-          top: "Серия " + num1,
-          bottom: shortMatch[2]
-        };
+        return { top: "Серия " + num1, bottom: shortMatch[2] };
       }
       var fullMatch = ep.title.match(/эпизод\s*(\d+)/i);
       if (fullMatch) {
         var num2 = fullMatch[1].length < 2 ? "0" + fullMatch[1] : fullMatch[1];
-        return {
-          top: "Серия " + num2,
-          bottom: ep.title.indexOf("оригинал") !== -1 ? "Оригинал (576p)" : ep.title
-        };
+        return { top: "Серия " + num2, bottom: ep.title.indexOf("оригинал") !== -1 ? "Оригинал (576p)" : ep.title };
       }
-      return {
-        top: "Спешл / Бонус",
-        bottom: ep.title
-      };
+      return { top: "Спешл / Бонус", bottom: ep.title };
     }
 
     function renderDubFilters() {
       var dubFilters = document.getElementById("dubFilters");
-      if (!activeSeasonEpisodes || activeSeasonEpisodes.length === 0) {
-        dubFilters.innerHTML = "";
-        return;
-      }
+      dubFilters.innerHTML = "";
+      if (!activeSeasonEpisodes || activeSeasonEpisodes.length === 0) return;
+
       var seen = {};
       var tags = ["Все"];
       for (var i = 0; i < activeSeasonEpisodes.length; i++) {
@@ -588,17 +583,18 @@
           tags.push(tag);
         }
       }
-      dubFilters.innerHTML = tags.map(function(tag) {
-        return '<button class="dub-btn ' + (tag === currentDubFilter ? "active" : "") + '" onclick="selectDubFilter('' + escapeAttr(tag) + '')">' +
-          escapeHtml(tag) +
-        '</button>';
-      }).join("");
-    }
 
-    function selectDubFilter(tag) {
-      currentDubFilter = tag;
-      renderDubFilters();
-      renderModalEpisodes();
+      tags.forEach(function(tag) {
+        var btn = document.createElement("button");
+        btn.className = "dub-btn" + (tag === currentDubFilter ? " active" : "");
+        btn.textContent = tag;
+        btn.onclick = function() {
+          currentDubFilter = tag;
+          renderDubFilters();
+          renderModalEpisodes();
+        };
+        dubFilters.appendChild(btn);
+      });
     }
 
     function renderModalEpisodes() {
@@ -712,8 +708,7 @@
         }
 
         if (SEASONS_DATA.length === 0) {
-          statusBar.style.display = "block";
-          statusBar.textContent = "Файл seasons.csv прочитан, но в нём не найдена колонка season или строки пустые.";
+          showError("Файл seasons.csv прочитан, но в нём не найдены сезоны (проверьте заголовки era, year, season, cover, desc, playlist).");
         }
 
         var cleanEps = parseEpisodes(episodeRows);
@@ -732,8 +727,7 @@
         renderEras();
         renderSeasons();
       }).catch(function(err) {
-        statusBar.style.display = "block";
-        statusBar.textContent = err.message;
+        showError(err.message);
       });
     }
 
