@@ -103,7 +103,7 @@
       margin: 10px auto 0;
       padding: 0 14px;
       font-size: 12px;
-      color: var(--text-sec);
+      color: #d9381e;
       display: none;
     }
 
@@ -317,7 +317,7 @@
 <body>
 
   <div class="header">
-    <input type="text" id="searchInput" class="search-box" placeholder="Поиск сезона или года..." />
+    <input type="text" id="searchInput" class="search-box" placeholder="Поиск сезона, года или серии..." />
     <div class="eras" id="erasContainer"></div>
   </div>
 
@@ -340,38 +340,23 @@
   </div>
 
   <script>
-    const SHEET_ID = "2PACX-1vR7OlIE4T9yg-ik_wTazqxt3OjngCNNnwS9HuN10kIrFC3rRXr-6UzT4yubpQKqlEmsfZdbTm4oT_1h";
-    const SEASONS_GID = "0";
-    const EPISODES_GID = "2018604655";
-
-    const FALLBACK_DATA = [
-      {
-        era: "Zordon Era",
-        year: "1993",
-        season: "1 сезон: Могучие Рейнджеры",
-        cover: "https://sun9-61.vkuserphoto.ru/c856/u96342809/107272729/m_4f707db3.jpg",
-        desc: "Первый сезон легендарного сериала. 60 серий. Озвучка + Субтитры.",
-        playlist: "https://vkvideo.ru/playlist/-1230960_44971289"
-      }
-    ];
-
     try {
       if (window.vkBridge) {
-        vkBridge.send('VKWebAppInit');
+        vkBridge.send("VKWebAppInit");
         vkBridge.subscribe((e) => {
-          if (e.detail && e.detail.type === 'VKWebAppUpdateConfig') {
+          if (e.detail && e.detail.type === "VKWebAppUpdateConfig") {
             const scheme = e.detail.data.scheme;
-            if (scheme === 'space_gray' || scheme === 'vkcom_dark') {
-              document.body.classList.add('dark');
+            if (scheme === "space_gray" || scheme === "vkcom_dark") {
+              document.body.classList.add("dark");
             } else {
-              document.body.classList.remove('dark');
+              document.body.classList.remove("dark");
             }
           }
         });
       }
     } catch (e) {}
 
-    let SEASONS_DATA = FALLBACK_DATA;
+    let SEASONS_DATA = [];
     let EPISODES_BY_SEASON = {};
     let currentEra = "Все";
     let searchQuery = "";
@@ -383,14 +368,29 @@
     const searchInput = document.getElementById("searchInput");
     const statusBar = document.getElementById("statusBar");
 
-    renderEras();
-    renderSeasons();
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function escapeAttr(str) {
+      return String(str).replace(/'/g, "\'").replace(/"/g, "&quot;");
+    }
 
     function parseCSV(text) {
       const rows = [];
       let row = [];
       let cur = "";
       let inQuotes = false;
+
+      // Определяем разделитель (запятая или точка с запятой, если Excel сохранил с ;)
+      const firstLine = text.split(/
+?
+/)[0] || "";
+      const delimiter = (firstLine.split(";").length > firstLine.split(",").length) ? ";" : ",";
 
       for (let i = 0; i < text.length; i++) {
         const ch = text[i];
@@ -408,20 +408,20 @@
         } else {
           if (ch === '"') {
             inQuotes = true;
-          } else if (ch === ',') {
+          } else if (ch === delimiter) {
             row.push(cur.trim());
             cur = "";
-          } else if (ch === '
-' && next === '
-') {
+          } else if (ch === "
+" && next === "
+") {
             row.push(cur.trim());
             rows.push(row);
             row = [];
             cur = "";
             i++;
-          } else if (ch === '
-' || ch === '
-') {
+          } else if (ch === "
+" || ch === "
+") {
             row.push(cur.trim());
             rows.push(row);
             row = [];
@@ -438,135 +438,49 @@
       return rows;
     }
 
-    async function fetchSheetCsv(gid) {
-      const targetUrl = `https://docs.google.com/spreadsheets/d/e/${SHEET_ID}/pub?gid=${gid}&single=true&output=csv&_=${Date.now()}`;
-      // Пробуем сначала прямой запрос, а при блокировке CORS/редиректа — через публичный CORS-прокси
-      const urlsToTry = [
-        targetUrl,
-        `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
-        `https://corsproxy.io/?${encodeURIComponent(targetUrl)}`
-      ];
-
-      let lastErr = null;
-      for (const u of urlsToTry) {
-        try {
-          const res = await fetch(u);
-          if (!res.ok) throw new Error("HTTP " + res.status);
-          const text = await res.text();
-          if (text && !text.trim().startsWith("<!DOCTYPE") && !text.trim().startsWith("<html")) {
-            return parseCSV(text);
-          }
-        } catch (e) {
-          lastErr = e;
-        }
+    async function loadLocalCsv(filename) {
+      const res = await fetch("./" + filename + "?v=" + Date.now());
+      if (!res.ok) {
+        throw new Error("Файл " + filename + " не найден в репозитории (HTTP " + res.status + ")");
       }
-      throw lastErr || new Error("Не удалось загрузить лист " + gid);
+      const text = await res.text();
+      return parseCSV(text);
     }
 
-    function cleanEpisodeRows(rows) {
-      const seenUrls = new Set();
-      const cleaned = [];
-      const timecodeRegex = /^\d{1,2}:\d{2}(:\d{2})?$/;
-
-      // Проверяем, есть ли шапка в первой строке
+    function parseEpisodes(rows) {
+      if (!rows || rows.length === 0) return [];
       let startIdx = 0;
       let colSeason = 0;
       let colTitle = 1;
       let colUrl = 2;
 
-      if (rows.length > 0) {
-        const first = rows[0].map(c => c.replace(/^﻿/, '').toLowerCase());
-        if (first.includes("season") || first.includes("title") || first.includes("url")) {
-          if (first.indexOf("season") !== -1) colSeason = first.indexOf("season");
-          if (first.indexOf("title") !== -1) colTitle = first.indexOf("title");
-          if (first.indexOf("url") !== -1) colUrl = first.indexOf("url");
-          startIdx = 1;
-        }
+      const first = rows[0].map(c => c.replace(/^﻿/, "").toLowerCase());
+      if (first.indexOf("season") !== -1 || first.indexOf("title") !== -1 || first.indexOf("url") !== -1) {
+        if (first.indexOf("season") !== -1) colSeason = first.indexOf("season");
+        if (first.indexOf("title") !== -1) colTitle = first.indexOf("title");
+        if (first.indexOf("url") !== -1) colUrl = first.indexOf("url");
+        startIdx = 1;
       }
 
+      const list = [];
       for (let i = startIdx; i < rows.length; i++) {
         const r = rows[i];
         const seasonName = (r[colSeason] || "").trim();
         const title = (r[colTitle] || "").trim();
         const url = (r[colUrl] || "").trim();
-
         if (!seasonName || !title || !url) continue;
-        if (!url.includes("/video")) continue;
-        if (url.includes("video_faq") || url.includes("landings")) continue;
-        if (timecodeRegex.test(title)) continue;
-        if (seenUrls.has(url)) continue;
-
-        seenUrls.add(url);
-        cleaned.push({ season: seasonName, title, url });
+        list.push({ season: seasonName, title: title, url: url });
       }
-      return cleaned;
-    }
-
-    async function loadAllData() {
-      statusBar.style.display = "block";
-      statusBar.textContent = "Синхронизация с Google Таблицей...";
-
-      try {
-        const [seasonRows, episodeRows] = await Promise.all([
-          fetchSheetCsv(SEASONS_GID),
-          fetchSheetCsv(EPISODES_GID)
-        ]);
-
-        if (seasonRows.length > 1) {
-          const headers = seasonRows[0].map(h => h.replace(/^﻿/, '').toLowerCase());
-          const idx = {
-            era: headers.indexOf("era"),
-            year: headers.indexOf("year"),
-            season: headers.indexOf("season"),
-            cover: headers.indexOf("cover"),
-            desc: headers.indexOf("desc"),
-            playlist: headers.indexOf("playlist")
-          };
-
-          const loadedSeasons = seasonRows.slice(1)
-            .filter(r => idx.season !== -1 && r[idx.season])
-            .map(r => ({
-              era: (idx.era !== -1 && r[idx.era]) ? r[idx.era] : "Другое",
-              year: (idx.year !== -1 && r[idx.year]) ? r[idx.year] : "",
-              season: r[idx.season],
-              cover: (idx.cover !== -1 && r[idx.cover]) ? r[idx.cover] : "https://placehold.co/640x360/2688eb/ffffff?text=Power+Rangers",
-              desc: (idx.desc !== -1 && r[idx.desc]) ? r[idx.desc] : "",
-              playlist: (idx.playlist !== -1 && r[idx.playlist]) ? r[idx.playlist] : ""
-            }));
-
-          if (loadedSeasons.length > 0) {
-            SEASONS_DATA = loadedSeasons;
-          }
-        }
-
-        const cleanEps = cleanEpisodeRows(episodeRows);
-        const grouped = {};
-        for (const ep of cleanEps) {
-          if (!grouped[ep.season]) grouped[ep.season] = [];
-          grouped[ep.season].push(ep);
-        }
-
-        for (const sKey in grouped) {
-          grouped[sKey].reverse();
-        }
-        EPISODES_BY_SEASON = grouped;
-
-        statusBar.style.display = "none";
-        renderEras();
-        renderSeasons();
-      } catch (err) {
-        statusBar.style.display = "block";
-        statusBar.textContent = "Не удалось загрузить таблицу: " + err.message;
-      }
+      return list;
     }
 
     function renderEras() {
       const eras = ["Все", ...new Set(SEASONS_DATA.map(s => s.era))];
-      erasContainer.innerHTML = eras.map(era => `
-        <button class="era-btn ${era === currentEra ? 'active' : ''}" onclick="selectEra('${era.replace(/'/g, "\'")}')">
-          ${era}
-        </button>
-      `).join("");
+      erasContainer.innerHTML = eras.map(era =>
+        '<button class="era-btn ' + (era === currentEra ? "active" : "") + '" onclick="selectEra('' + escapeAttr(era) + '')">' +
+          escapeHtml(era) +
+        '</button>'
+      ).join("");
     }
 
     function selectEra(era) {
@@ -584,37 +498,39 @@
       const q = searchQuery.toLowerCase().trim();
       const filtered = SEASONS_DATA.filter(s => {
         const matchEra = currentEra === "Все" || s.era === currentEra;
-        const matchText = s.season.toLowerCase().includes(q) || s.year.includes(q) || s.desc.toLowerCase().includes(q);
-        return matchEra && matchText;
+        const eps = EPISODES_BY_SEASON[s.season] || [];
+        const matchSeason = s.season.toLowerCase().indexOf(q) !== -1 || s.year.indexOf(q) !== -1 || s.desc.toLowerCase().indexOf(q) !== -1;
+        const matchEpisode = eps.some(ep => ep.title.toLowerCase().indexOf(q) !== -1);
+        return matchEra && (matchSeason || matchEpisode);
       });
 
       seasonsGrid.innerHTML = filtered.map((s) => {
         const eps = EPISODES_BY_SEASON[s.season];
         const count = eps ? eps.length : extractEpisodeCount(s.desc);
         const realIndex = SEASONS_DATA.indexOf(s);
-        return `
-          <div class="card" onclick="openSeason(${realIndex})">
-            <img class="card-cover" src="${s.cover}" alt="${s.season}" loading="lazy" />
-            <div class="card-body">
-              <div>
-                <div class="card-year">${s.year} • ${s.era}</div>
-                <div class="card-title">${s.season}</div>
-              </div>
-              <div class="card-meta">${eps ? 'Видео в базе: ' + eps.length : (count > 0 ? 'Серий: ' + count : 'Открыть плейлист')}</div>
-            </div>
-          </div>
-        `;
+        return (
+          '<div class="card" onclick="openSeason(' + realIndex + ')">' +
+            '<img class="card-cover" src="' + escapeHtml(s.cover) + '" alt="' + escapeHtml(s.season) + '" loading="lazy" />' +
+            '<div class="card-body">' +
+              '<div>' +
+                '<div class="card-year">' + escapeHtml(s.year) + ' • ' + escapeHtml(s.era) + '</div>' +
+                '<div class="card-title">' + escapeHtml(s.season) + '</div>' +
+              '</div>' +
+              '<div class="card-meta">' + (eps ? "Видео в базе: " + eps.length : (count > 0 ? "Серий: " + count : "Открыть плейлист")) + '</div>' +
+            '</div>' +
+          '</div>'
+        );
       }).join("");
     }
 
     function detectDubTag(title) {
       const t = title.toLowerCase();
-      if (t.includes("двадва") || t.includes("2x2") || t.includes("2х2")) return "2x2 (двадва)";
-      if (t.includes("рен")) return "Рен-ТВ";
-      if (t.includes("иванов")) return "Иванов";
-      if (t.includes("саб") || t.includes("sub")) return "Субтитры";
-      if (t.includes("оригинал") || t.includes("eng") || t.includes("анг")) return "Оригинал (ENG)";
-      if (t.includes("люб")) return "Любительский";
+      if (t.indexOf("двадва") !== -1 || t.indexOf("2x2") !== -1 || t.indexOf("2х2") !== -1) return "2x2 (двадва)";
+      if (t.indexOf("рен") !== -1) return "Рен-ТВ";
+      if (t.indexOf("иванов") !== -1) return "Иванов";
+      if (t.indexOf("саб") !== -1 || t.indexOf("sub") !== -1) return "Субтитры";
+      if (t.indexOf("оригинал") !== -1 || t.indexOf("eng") !== -1 || t.indexOf("анг") !== -1) return "Оригинал (ENG)";
+      if (t.indexOf("люб") !== -1) return "Любительский";
       return "Спешлы / Прочее";
     }
 
@@ -622,15 +538,15 @@
       const shortMatch = ep.title.match(/^(\d+)\s*\(([^)]+)\)/);
       if (shortMatch) {
         return {
-          top: `Серия ${shortMatch[1].padStart(2, '0')}`,
+          top: "Серия " + shortMatch[1].padStart(2, "0"),
           bottom: shortMatch[2]
         };
       }
       const fullMatch = ep.title.match(/эпизод\s*(\d+)/i);
       if (fullMatch) {
         return {
-          top: `Серия ${fullMatch[1].padStart(2, '0')}`,
-          bottom: ep.title.includes("оригинал") ? "Оригинал (576p)" : ep.title
+          top: "Серия " + fullMatch[1].padStart(2, "0"),
+          bottom: ep.title.indexOf("оригинал") !== -1 ? "Оригинал (576p)" : ep.title
         };
       }
       return {
@@ -646,11 +562,11 @@
         return;
       }
       const tags = ["Все", ...new Set(activeSeasonEpisodes.map(ep => detectDubTag(ep.title)))];
-      dubFilters.innerHTML = tags.map(tag => `
-        <button class="dub-btn ${tag === currentDubFilter ? 'active' : ''}" onclick="selectDubFilter('${tag}')">
-          ${tag}
-        </button>
-      `).join("");
+      dubFilters.innerHTML = tags.map(tag =>
+        '<button class="dub-btn ' + (tag === currentDubFilter ? "active" : "") + '" onclick="selectDubFilter('' + escapeAttr(tag) + '')">' +
+          escapeHtml(tag) +
+        '</button>'
+      ).join("");
     }
 
     function selectDubFilter(tag) {
@@ -667,12 +583,12 @@
 
       episodesGrid.innerHTML = list.map(ep => {
         const formatted = formatEpisodeButton(ep);
-        return `
-          <a href="${ep.url}" target="_blank" class="ep-btn">
-            <span class="ep-num">${formatted.top}</span>
-            <span class="ep-name">${formatted.bottom}</span>
-          </a>
-        `;
+        return (
+          '<a href="' + escapeHtml(ep.url) + '" target="_blank" class="ep-btn">' +
+            '<span class="ep-num">' + escapeHtml(formatted.top) + '</span>' +
+            '<span class="ep-name">' + escapeHtml(formatted.bottom) + '</span>' +
+          '</a>'
+        );
       }).join("");
     }
 
@@ -710,13 +626,12 @@
         if (count > 0 && s.playlist) {
           let buttonsHtml = "";
           for (let i = 1; i <= count; i++) {
-            const numStr = String(i).padStart(2, '0');
-            buttonsHtml += `
-              <a href="${s.playlist}" target="_blank" class="ep-btn">
-                <span class="ep-num">Серия ${numStr}</span>
-                <span class="ep-name">Смотреть в плейлисте</span>
-              </a>
-            `;
+            const numStr = String(i).padStart(2, "0");
+            buttonsHtml +=
+              '<a href="' + escapeHtml(s.playlist) + '" target="_blank" class="ep-btn">' +
+                '<span class="ep-num">Серия ' + numStr + '</span>' +
+                '<span class="ep-name">Смотреть в плейлисте</span>' +
+              '</a>';
           }
           episodesGrid.innerHTML = buttonsHtml;
         } else {
@@ -737,7 +652,58 @@
       renderSeasons();
     });
 
-    loadAllData();
+    async function init() {
+      try {
+        const [seasonRows, episodeRows] = await Promise.all([
+          loadLocalCsv("seasons.csv"),
+          loadLocalCsv("episodes.csv").catch(() => [])
+        ]);
+
+        if (seasonRows.length > 1) {
+          const headers = seasonRows[0].map(h => h.replace(/^﻿/, "").toLowerCase());
+          const idx = {
+            era: headers.indexOf("era"),
+            year: headers.indexOf("year"),
+            season: headers.indexOf("season"),
+            cover: headers.indexOf("cover"),
+            desc: headers.indexOf("desc"),
+            playlist: headers.indexOf("playlist")
+          };
+
+          SEASONS_DATA = seasonRows.slice(1)
+            .filter(r => idx.season !== -1 && r[idx.season])
+            .map(r => ({
+              era: (idx.era !== -1 && r[idx.era]) ? r[idx.era] : "Другое",
+              year: (idx.year !== -1 && r[idx.year]) ? r[idx.year] : "",
+              season: r[idx.season],
+              cover: (idx.cover !== -1 && r[idx.cover]) ? r[idx.cover] : "https://placehold.co/640x360/2688eb/ffffff?text=Power+Rangers",
+              desc: (idx.desc !== -1 && r[idx.desc]) ? r[idx.desc] : "",
+              playlist: (idx.playlist !== -1 && r[idx.playlist]) ? r[idx.playlist] : ""
+            }));
+        }
+
+        const cleanEps = parseEpisodes(episodeRows);
+        const grouped = {};
+        for (let i = 0; i < cleanEps.length; i++) {
+          const ep = cleanEps[i];
+          if (!grouped[ep.season]) grouped[ep.season] = [];
+          grouped[ep.season].push(ep);
+        }
+
+        for (const sKey in grouped) {
+          grouped[sKey].reverse();
+        }
+        EPISODES_BY_SEASON = grouped;
+
+        renderEras();
+        renderSeasons();
+      } catch (err) {
+        statusBar.style.display = "block";
+        statusBar.textContent = err.message;
+      }
+    }
+
+    init();
   </script>
 </body>
 </html>
