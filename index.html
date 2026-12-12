@@ -483,29 +483,47 @@
 
     // Извлекаем номер серии для правильной числовой сортировки (1, 2, 3... а не 1, 10, 11...)
     function getEpisodeNumber(title) {
-      var shortMatch = title.match(/^(\d+)\s*\(/);
-      if (shortMatch) return parseInt(shortMatch[1], 10);
+	  var shortMatch = title.match(/^(\d+)(?:-\d+)?\s*\(/);
+	  if (shortMatch) return parseInt(shortMatch[1], 10);
 
-      var fullMatch = title.match(/(?:эпизод|серия)\s*(\d+)/i);
-      if (fullMatch) return parseInt(fullMatch[1], 10);
+	  var fullMatch = title.match(/(?:эпизод[ы]?|серия|серии)\s*(\d+)/i);
+	  if (fullMatch) return parseInt(fullMatch[1], 10);
 
-      var anyStartNum = title.match(/^(\d+)(?:\D|$)/);
-      if (anyStartNum) return parseInt(anyStartNum[1], 10);
+	  var engEpMatch = title.match(/(?:\|\s*E|\bE)(\d+)/i);
+	  if (engEpMatch) return parseInt(engEpMatch[1], 10);
 
-      // Спешлы и бонусы без номера ставим в самый конец списка
-      return 999999;
-    }
+	  var beforeSeriaMatch = title.match(/(\d+)\s*серия/i);
+	  if (beforeSeriaMatch) return parseInt(beforeSeriaMatch[1], 10);
+
+	  var prefixMatch = title.match(/^(?:ДЯ-|#)(\d+)/i);
+	  if (prefixMatch) return parseInt(prefixMatch[1], 10);
+
+	  var hashMatch = title.match(/#(\d+)/);
+	  if (hashMatch) return parseInt(hashMatch[1], 10);
+
+	  var anyStartNum = title.match(/^(\d+)(?:\D|$)/);
+	  if (anyStartNum) return parseInt(anyStartNum[1], 10);
+
+	  return 999999;
+}
 
     function getDubOrder(title) {
-      var t = title.toLowerCase();
-      if (t.indexOf("двадва") !== -1 || t.indexOf("2x2") !== -1 || t.indexOf("2х2") !== -1) return 1;
-      if (t.indexOf("рен") !== -1) return 2;
-      if (t.indexOf("иванов") !== -1) return 3;
-      if (t.indexOf("люб") !== -1) return 4;
-      if (t.indexOf("саб") !== -1 || t.indexOf("sub") !== -1) return 5;
-      if (t.indexOf("оригинал") !== -1 || t.indexOf("eng") !== -1 || t.indexOf("анг") !== -1) return 6;
-      return 7;
-    }
+	  var t = title.toLowerCase();
+	  if (t.indexOf("двадва") !== -1 || t.indexOf("2x2") !== -1 || t.indexOf("2х2") !== -1) return 1;
+	  if (t.indexOf("нерен") !== -1) return 3;
+	  if (t.indexOf("рен") !== -1) return 2;
+	  if (t.indexOf("джет") !== -1 || t.indexOf("jetix") !== -1) return 4;
+	  if (t.indexOf("дет") !== -1) return 5;
+	  if (t.indexOf("дубляж") !== -1 || t.indexOf("le-production") !== -1) return 6;
+	  if (t.indexOf("рус") !== -1 || t.indexOf("rus") !== -1) return 7;
+	  if (t.indexOf("иванов") !== -1) return 8;
+	  if (t.indexOf("aleks") !== -1 || t.indexOf("sovetromantica") !== -1 || t.indexOf("sound film") !== -1 || t.indexOf("fronda") !== -1 || t.indexOf("с.к.а") !== -1 || t.indexOf("дубдруг") !== -1 || t.indexOf("сайлент") !== -1 || t.indexOf("сеймин") !== -1 || t.indexOf("лайт") !== -1 || t.indexOf("буллет") !== -1 || t.indexOf("warden") !== -1 || t.indexOf("серго") !== -1 || t.indexOf("люб") !== -1) return 9;
+	  if (t.indexOf("укр") !== -1) return 10;
+	  if (t.indexOf("саб") !== -1 || t.indexOf("sub") !== -1) return 11;
+	  if (t.indexOf("оригинал") !== -1 || t.indexOf("eng") !== -1 || t.indexOf("анг") !== -1) return 12;
+	  return 13;
+}
+
 
     function sortEpisodesList(list) {
       return list.slice().sort(function(a, b) {
@@ -585,29 +603,51 @@
     }
 
     function detectDubTag(title) {
-      var t = title.toLowerCase();
-      if (t.indexOf("двадва") !== -1 || t.indexOf("2x2") !== -1 || t.indexOf("2х2") !== -1) return "2x2 (двадва)";
-      if (t.indexOf("рен") !== -1) return "Рен-ТВ";
-      if (t.indexOf("иванов") !== -1) return "Иванов";
-      if (t.indexOf("саб") !== -1 || t.indexOf("sub") !== -1) return "Субтитры";
-      if (t.indexOf("оригинал") !== -1 || t.indexOf("eng") !== -1 || t.indexOf("анг") !== -1) return "Оригинал (ENG)";
-      if (t.indexOf("люб") !== -1) return "Любительский";
-      return "Спешлы / Прочее";
-    }
+	  var t = title.toLowerCase();
+	  if (t.indexOf("двадва") !== -1 || t.indexOf("2x2") !== -1 || t.indexOf("2х2") !== -1) return "2x2 (двадва)";
+	  if (t.indexOf("нерен") !== -1) return "НеРен";
+	  if (t.indexOf("рен") !== -1) return "Рен-ТВ";
+	  if (t.indexOf("джет") !== -1 || t.indexOf("jetix") !== -1) return "Jetix";
+	  if (t.indexOf("дет") !== -1) return "Детский";
+	  if (t.indexOf("иванов") !== -1) return "Иванов";
+	  if (t.indexOf("alekskv") !== -1) return "AleksKV";
+	  if (t.indexOf("sound film") !== -1) return "Sound Film";
+	  if (t.indexOf("fronda") !== -1) return "FRONDA";
+	  if (t.indexOf("с.к.а") !== -1) return "С.К.А.";
+	  if (t.indexOf("sovetromantica") !== -1) return "SovetRomantica";
+	  if (t.indexOf("дубдруг") !== -1) return "ДубДруг";
+	  if (t.indexOf("сайлент") !== -1) return "СайлентФилмс";
+	  if (t.indexOf("le-production") !== -1) return "LE-Production";
+	  if (t.indexOf("сеймин") !== -1) return "Сеймин";
+	  if (t.indexOf("лайтмедия") !== -1 || t.indexOf("light media") !== -1) return "ЛайтМедия";
+	  if (t.indexOf("буллет") !== -1 || t.indexOf("bullet") !== -1) return "Буллет_КьюКью";
+	  if (t.indexOf("warden") !== -1) return "Wardeness";
+	  if (t.indexOf("советы") !== -1) return "Советы";
+	  if (t.indexOf("укр") !== -1) return "Украинский";
+	  if (t.indexOf("саб") !== -1 || t.indexOf("sub") !== -1) return "Субтитры";
+	  if (t.indexOf("дубляж") !== -1) return "Дубляж";
+	  if (t.indexOf("люб") !== -1 || t.indexOf("серго") !== -1 || t.indexOf("ерёменко") !== -1 || t.indexOf("ирли") !== -1 || t.indexOf("баглюк") !== -1 || t.indexOf("данечка") !== -1) return "Любительский";
+	  if (t.indexOf("рус") !== -1 || t.indexOf("rus") !== -1) return "Русский";
+	  if (t.indexOf("оригинал") !== -1 || t.indexOf("eng") !== -1 || t.indexOf("анг") !== -1) return "Оригинал (ENG)";
+	  return "Спешлы / Прочее";
+}
+
 
     function formatEpisodeButton(ep) {
-      var shortMatch = ep.title.match(/^(\d+)\s*\(([^)]+)\)/);
-      if (shortMatch) {
-        var num1 = shortMatch[1].length < 2 ? "0" + shortMatch[1] : shortMatch[1];
-        return { top: "Серия " + num1, bottom: shortMatch[2] };
-      }
-      var fullMatch = ep.title.match(/эпизод\s*(\d+)/i);
-      if (fullMatch) {
-        var num2 = fullMatch[1].length < 2 ? "0" + fullMatch[1] : fullMatch[1];
-        return { top: "Серия " + num2, bottom: ep.title.indexOf("оригинал") !== -1 ? "Оригинал (576p)" : ep.title };
-      }
-      return { top: "Спешл / Бонус", bottom: ep.title };
-    }
+	  var shortMatch = ep.title.match(/^(\d+(?:-\d+)?)\s*\(([^)]+)\)/);
+	  if (shortMatch) {
+		var num1 = shortMatch[1].length < 2 ? "0" + shortMatch[1] : shortMatch[1];
+		return { top: "Серия " + num1, bottom: shortMatch[2] };
+	  }
+
+	  var epNum = getEpisodeNumber(ep.title);
+	  if (epNum !== 999999) {
+		var numStr = epNum < 10 ? "0" + epNum : String(epNum);
+		return { top: "Серия " + numStr, bottom: ep.title };
+	  }
+
+	  return { top: "Спешл / Бонус", bottom: ep.title };
+}
 
     function renderDubFilters() {
       var dubFilters = document.getElementById("dubFilters");
