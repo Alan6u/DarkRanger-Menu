@@ -443,16 +443,25 @@
     }
 
     function loadLocalCsv(filename) {
-      var url = "./" + filename + "?v=" + Date.now();
-      return fetch(url).then(function(res) {
-        if (!res.ok) {
-          throw new Error("Файл " + filename + " не найден (HTTP " + res.status + ").");
-        }
-        return res.text();
-      }).then(function(text) {
-        return parseCSV(text);
-      });
-    }
+	  var url = "./" + filename + "?v=" + Date.now();
+	  return fetch(url).then(function(res) {
+		if (!res.ok) {
+		  throw new Error("Файл " + filename + " не найден (HTTP " + res.status + ").");
+		}
+		return res.arrayBuffer();
+	  }).then(function(buffer) {
+		var text = "";
+		try {
+		  var utf8Decoder = new TextDecoder("utf-8", { fatal: true });
+		  text = utf8Decoder.decode(buffer);
+		} catch (e) {
+		  var win1251Decoder = new TextDecoder("windows-1251");
+		  text = win1251Decoder.decode(buffer);
+		}
+		return parseCSV(text);
+	  });
+}
+
 
     function parseEpisodes(rows) {
       if (!rows || rows.length === 0) return [];
